@@ -1,0 +1,26 @@
+# .NET build and package output
+[Bb]in/
+[Oo]bj/
+/artifacts/
+[Pp]ackages/
+*.nupkg
+*.snupkg
+
+# IDE caches and per-user settings
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.rsuser
+*.DotSettings.user
+
+# Test and coverage output
+[Tt]est[Rr]esults/
+*.trx
+*.coverage
+*.coveragexml
+
+# Local development evidence
+/.tmp/

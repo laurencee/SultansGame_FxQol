@@ -1,0 +1,18 @@
+# Sultan's Game Fx QoL
+
+## Event Sort
+
+Open an event with stat checks to see the relevant stat values below each character card’s name. Select a slot to rank the characters that fit it.
+Eligible characters appear first, sorted from highest to lowest total across those stats.
+
+Hover over an icon for its tooltip. Rearranging cards pauses sorting. Use the hand-sort button to resume, or close the event to restore the previous hand order. Press **F8** for display settings.
+
+## Build and install
+
+Requires the Windows x64 Steam version of Sultan’s Game (build `25901963`), BepInEx `6.0.0-be.793` for Unity IL2CPP, PowerShell 7, and a .NET SDK that can target `net6.0`. Event Sort stays inactive if the game binary’s hash differs from the supported build.
+
+1. Extract BepInEx into the game directory. Launch the game once to generate `BepInEx/interop`, then exit. [BepInEx IL2CPP installation guide](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
+2. With the game closed, run [build.ps1](build.ps1) from the repository root in PowerShell 7.
+   The script finds the game in your Steam libraries, builds the Release DLL, and installs it in `BepInEx/plugins/`. It removes the old `SultansGameEventSort.dll` if present. Existing settings carry over. Use `-BuildOnly` to skip installation or `-GameDirectory` to point to a custom install.
+
+3. Launch the game and open an event with attribute checks. You can also check `BepInEx/LogOutput.log` for `Event Sort hooks active` to confirm the plugin loaded.
