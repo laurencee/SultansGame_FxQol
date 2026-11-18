@@ -6,6 +6,8 @@ Sultan's Game Fx QoL is a BepInEx plugin. Event Sort, its first feature, helps p
 
 Character cards show the game's attribute icons and current values, including zero and negative values, below the card name by default. Hovering an icon uses the game's tooltip when supported. Rearranging ranked cards pauses automatic ranking until you use the hand-sort button or open an event anew. Closing the event clears the overlays and restores the prior hand order.
 
+Event character labels is a separate feature that shows named participants beneath map event titles.
+
 ## Project setup
 
 - The project lives in `src/SultansGameFxQol`. `FxQolPlugin` is the BepInEx entry point and starts Event Sort, whose code lives in the `EventSort` folder. Event Sort uses runtime hooks because the official Workshop docs expose content editing but list no hooks for live hand ordering or card overlays.
@@ -20,6 +22,10 @@ To build without installing, run from the repository root in PowerShell 7.
 ```
 
 By default, the script finds the Steam install, builds the plugin, and installs it. See the [build and install instructions](README.md#build-and-install) for options. For a direct project build, supply the `GameDirectory` MSBuild property. The loader log is `BepInEx/LogOutput.log` and the plugin config is `BepInEx/config/local.sultansgame.eventsort.cfg`.
+
+## Documentation
+
+- Keep `README.md` to top-level features and user help. Omit minor feature behavior and implementation details. Ask the owner when unsure whether a change belongs there.
 
 ## Runtime changes and tests
 

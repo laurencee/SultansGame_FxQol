@@ -147,10 +147,18 @@ internal sealed class CardOverlay
     internal static RectTransform CreateRect(string name, Transform parent)
     {
         var element = new GameObject(name, Il2CppType.Of<RectTransform>());
-        var rect = element.GetComponent<RectTransform>();
-        rect.SetParent(parent, false);
+        try
+        {
+            var rect = element.GetComponent<RectTransform>();
+            rect.SetParent(parent, false);
 
-        return rect;
+            return rect;
+        }
+        catch
+        {
+            Object.Destroy(element);
+            throw;
+        }
     }
 
     internal static void Place(RectTransform rect, float left, float bottom, float right, float top)

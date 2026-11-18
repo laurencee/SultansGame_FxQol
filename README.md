@@ -7,6 +7,12 @@ Eligible characters appear first, sorted from highest to lowest total across tho
 
 Hover over an icon for its tooltip. Rearranging cards pauses sorting. Use the hand-sort button to resume, or close the event to restore the previous hand order. Press **F8** for display settings.
 
+## Event character labels
+
+Map events show named participants beneath the title when a slot requires or optionally accepts a specific character.
+
+**You** appears first. A character's entry disappears when placed and returns when removed. Automatically placed characters and routine activities such as House of Delights are excluded.
+
 ## Build and install
 
 Requires the Windows x64 Steam version of Sultan’s Game (build `25901963`), BepInEx `6.0.0-be.793` for Unity IL2CPP, PowerShell 7, and a .NET SDK that can target `net6.0`. Event Sort stays inactive if the game binary’s hash differs from the supported build.
