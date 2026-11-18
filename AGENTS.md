@@ -6,7 +6,7 @@ Sultan's Game Fx QoL is a BepInEx plugin. Event Sort temporarily ranks character
 
 Scored cards show the game's attribute icons and current values, including zero and negative values, below the card name by default. Hovering an icon uses the game's tooltip when supported. Rearranging ranked cards pauses automatic ranking until you use the hand-sort button or open an event anew. Closing the event clears the overlays and restores the prior hand order.
 
-Event character labels is a separate feature that shows named participants beneath map event titles.
+Event character labels is a separate feature that shows named participants beneath map event titles. The Encyclopedia map label lists Lady Becky only when the current card is Gold tier.
 
 ## Project setup
 

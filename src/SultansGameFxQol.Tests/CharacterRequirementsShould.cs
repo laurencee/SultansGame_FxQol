@@ -9,6 +9,11 @@ public sealed class CharacterRequirementsShould
     private const int Wife = 20;
     private const int Visitor = 30;
     private const int Item = 40;
+    private const int Encyclopedia = 5006718;
+    private const int AnotherRite = 5006704;
+    private const int LadyBecky = 2000461;
+    private const int Silver = 3;
+    private const int Gold = 4;
 
     private static readonly Dictionary<int, CardIdentity> Cards = new()
     {
@@ -56,8 +61,11 @@ public sealed class CharacterRequirementsShould
             Manual(new SlotCondition.Role(IdentityTag.Player), optional: true),
         };
 
-        Assert.Equal(new[] { "Optional You", "Optional Custom Maggie" }, CharacterRequirements.Describe(slots, cards, new HashSet<int>()));
-        Assert.Equal(new[] { "Optional Custom Maggie" }, CharacterRequirements.Describe(slots, cards, new HashSet<int> { alternatePlayer }));
+        var placed = new HashSet<int>();
+        Assert.Equal(new[] { "Optional You", "Optional Custom Maggie" }, CharacterRequirements.Describe(AnotherRite, slots, cards, placed));
+
+        placed.Add(alternatePlayer);
+        Assert.Equal(new[] { "Optional Custom Maggie" }, CharacterRequirements.Describe(AnotherRite, slots, cards, placed));
     }
 
     [Fact]
@@ -90,6 +98,24 @@ public sealed class CharacterRequirementsShould
     }
 
     [Theory]
+    [InlineData(Encyclopedia, null, false)]
+    [InlineData(Encyclopedia, Silver, false)]
+    [InlineData(Encyclopedia, Gold, true)]
+    [InlineData(AnotherRite, Silver, true)]
+    public void ListLadyBeckyInEncyclopediaOnlyAtGoldTier(int riteId, int? liveRarity, bool listed)
+    {
+        var becky = new CardIdentity(LadyBecky, "char", IdentityTag.None, "Lady Becky") { LiveRarity = liveRarity };
+        var cards = new Dictionary<int, CardIdentity> { [LadyBecky] = becky };
+        var items = new SlotCondition.Types(new[] { "item", "sudan" });
+        var slots = new[] { Manual(Any(items, Ids(LadyBecky))) };
+        var placed = new HashSet<int>();
+
+        var labels = CharacterRequirements.Describe(riteId, slots, cards, placed);
+
+        Assert.Equal(listed ? new[] { "Optional Lady Becky" } : Array.Empty<string>(), labels);
+    }
+
+    [Theory]
     [InlineData(5002003, true)]
     [InlineData(5002004, true)]
     [InlineData(5002005, true)]
@@ -105,5 +131,10 @@ public sealed class CharacterRequirementsShould
 
     private static CharacterSlot Manual(SlotCondition condition, bool optional = false) => new(condition, optional, Automatic: false, Occupied: false);
 
-    private static string[] Describe(CharacterSlot[] slots, params int[] placed) => CharacterRequirements.Describe(slots, Cards, placed.ToHashSet());
+    private static string[] Describe(CharacterSlot[] slots, params int[] placed)
+    {
+        var placedIds = placed.ToHashSet();
+
+        return CharacterRequirements.Describe(AnotherRite, slots, Cards, placedIds);
+    }
 }

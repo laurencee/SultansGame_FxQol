@@ -17,6 +17,7 @@ internal enum Match
 
 internal readonly record struct CardIdentity(int Id, string Type, IdentityTag Role, string Name)
 {
+    public int? LiveRarity { get; init; } = null;
     public bool IsPlayer => Role == IdentityTag.Player;
     public bool IsCharacter => Type == "char";
     public (IdentityTag Role, int Id) CharacterKey => (Role, Role == IdentityTag.None ? Id : 0);
@@ -91,6 +92,11 @@ internal readonly record struct CharacterSlot(SlotCondition Condition, bool Opti
 
 internal static class CharacterRequirements
 {
+    public const int LadyBeckyId = 2000461;
+
+    private const int EncyclopediaId = 5006718;
+    private const int GoldRarity = 4;
+
     // Stable rite IDs for repeatable services and activities in Steam build 25901963.
     private static readonly HashSet<int> RoutineEvents = new()
     {
@@ -105,6 +111,7 @@ internal static class CharacterRequirements
     public static bool IsRoutine(int riteId) => RoutineEvents.Contains(riteId);
 
     public static string[] Describe(
+        int riteId,
         ReadOnlySpan<CharacterSlot> slots,
         Dictionary<int, CardIdentity> cards,
         HashSet<int> placed)
@@ -147,6 +154,8 @@ internal static class CharacterRequirements
             {
                 if (!ids.Contains(card.Id) && !roles.Contains(card.Role)) continue;
                 if (condition.Evaluate(card) == Match.No) continue;
+                if (riteId == EncyclopediaId && card.Id == LadyBeckyId && card.LiveRarity != GoldRarity) continue;
+
                 if (!card.IsCharacter) otherCardsAccepted = true;
                 else if (!placedCharacters.Contains(card.CharacterKey) && card.Name.Length != 0 && candidateKeys.Add(card.CharacterKey))
                     candidates.Add(card);

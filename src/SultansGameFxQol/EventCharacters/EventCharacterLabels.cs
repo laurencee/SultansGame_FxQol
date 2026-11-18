@@ -60,6 +60,7 @@ internal sealed class EventCharacterLabels
             Patch(typeof(Player), nameof(Player.NotifyRitesChanged), nameof(Invalidate));
             Patch(typeof(Player), nameof(Player.NotifyPlayerCardNameChanged), nameof(Invalidate));
             Patch(typeof(Card), nameof(Card.NotifyPropertyChanged), nameof(InvalidateCard));
+            Patch(typeof(Card), $"set_{nameof(Card.rareup)}", nameof(Invalidate));
 
             instance = this;
             log.LogInfo("Event character label hooks active.");
@@ -254,7 +255,9 @@ internal sealed class EventCharacterLabels
             if (card != null) identities.Add(id, ReadIdentity(card, NativeCard.GetName(card), ReadRole(card)));
         }
 
-        return CharacterRequirements.Describe(CollectionsMarshal.AsSpan(slots), identities, placed);
+        var activeSlots = CollectionsMarshal.AsSpan(slots);
+
+        return CharacterRequirements.Describe(rite.id, activeSlots, identities, placed);
     }
 
     private void ReadCards(Rite rite)
@@ -277,7 +280,10 @@ internal sealed class EventCharacterLabels
         else if (NativeCard.HasTag(card, "wife")) role = IdentityTag.Wife;
         else if (NativeCard.HasTag(card, "falajie")) role = IdentityTag.Faraj;
 
-        identities.Add(card.id, ReadIdentity(node, NativeCard.GetName(card), role));
+        var identity = ReadIdentity(node, NativeCard.GetName(card), role);
+        if (identity.Id == CharacterRequirements.LadyBeckyId) identity = identity with { LiveRarity = card.Rare };
+
+        identities.Add(card.id, identity);
     }
 
     private static IdentityTag ReadRole(CardNode card)
