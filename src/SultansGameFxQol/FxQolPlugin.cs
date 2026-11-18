@@ -1,10 +1,14 @@
 using BepInEx;
+using BepInEx.Configuration;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
+using Il2CppInterop.Runtime;
 using SultansGameFxQol.EventCharacters;
 using SultansGameFxQol.EventSort;
+using TMPro;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using Object = UnityEngine.Object;
 
 namespace SultansGameFxQol;
@@ -19,8 +23,12 @@ public sealed class FxQolPlugin : BasePlugin
     private EventSortFeature? eventSort;
     private EventCharacterLabels? characters;
     private FxQolFramePump? framePump;
+    private EventSortSettings? settings;
     private GameController? game;
     private Harmony? lifecycle;
+    private ConfigEntry<Key> settingsKey = null!;
+    private bool legacyInput = true;
+    private bool settingsFailed;
 
     public override void Load()
     {
@@ -38,6 +46,7 @@ public sealed class FxQolPlugin : BasePlugin
     private void Initialize()
     {
         instance = this;
+        settingsKey = Config.Bind("Display", "SettingsKey", Key.F8, "Key that opens the QoL settings panel.");
         framePump = AddComponent<FxQolFramePump>();
 
         InitializeFeature(LoadEventSort, ReleaseEventSort, "Event Sort");
@@ -53,8 +62,8 @@ public sealed class FxQolPlugin : BasePlugin
         }
         catch (Exception ex)
         {
-            Log.LogWarning($"Could not bind character labels to the game controller: {ex}");
-            if (lifecycle is { } patches && TryRelease(patches.UnpatchSelf, Log, "character-label lifecycle hooks")) lifecycle = null;
+            Log.LogWarning($"Could not bind QoL settings to the game controller: {ex}");
+            if (lifecycle is { } patches && TryRelease(patches.UnpatchSelf, Log, "QoL settings hooks")) lifecycle = null;
         }
     }
 
@@ -106,7 +115,8 @@ public sealed class FxQolPlugin : BasePlugin
             TryRelease(StopFramePump, Log, "QoL frame pump");
         }
 
-        if (lifecycle is { } patches && TryRelease(patches.UnpatchSelf, Log, "character-label lifecycle hooks")) lifecycle = null;
+        if (lifecycle is { } patches && TryRelease(patches.UnpatchSelf, Log, "QoL settings hooks")) lifecycle = null;
+        if (settings is { } view && TryRelease(view.Destroy, Log, "QoL settings panel")) settings = null;
         TryRelease(ReleaseCharacterLabels, Log, "event character labels");
         TryRelease(ReleaseEventSort, Log, "Event Sort");
 
@@ -120,7 +130,19 @@ public sealed class FxQolPlugin : BasePlugin
         }
     }
 
-    internal static void Tick() => instance?.characters?.Tick();
+    internal static void Tick()
+    {
+        if (instance is not { } plugin) return;
+
+        plugin.UpdateSettings();
+        if (plugin.eventSort is { } sort)
+        {
+            sort.SettingsOpen = plugin.settings is { IsOpen: true };
+            sort.Tick();
+        }
+
+        plugin.characters?.Tick();
+    }
 
     internal static bool TryRelease(Action release, ManualLogSource log, string resource)
     {
@@ -146,7 +168,187 @@ public sealed class FxQolPlugin : BasePlugin
         if (instance is not { game: { } game } plugin || game.Pointer != __instance.Pointer) return;
 
         plugin.game = null;
+        if (plugin.settings is { } view) TryRelease(view.Destroy, plugin.Log, "QoL settings panel");
+        plugin.settings = null;
         if (plugin.characters is { } labels) TryRelease(labels.Reset, plugin.Log, "event character label display state");
+    }
+
+    private void UpdateSettings()
+    {
+        if (settingsFailed) return;
+
+        try
+        {
+            if (settings is { Exists: false })
+            {
+                settings.Destroy();
+                settings = null;
+            }
+
+            if (SettingsPressed()) ToggleSettings();
+            if (settings is { IsOpen: true }) RefreshSettings();
+        }
+        catch (Exception ex)
+        {
+            settingsFailed = true;
+            if (settings is { } view) TryRelease(view.Destroy, Log, "QoL settings panel");
+            settings = null;
+            Log.LogError($"Could not update QoL settings: {ex}");
+        }
+    }
+
+    private bool SettingsPressed()
+    {
+        var key = settingsKey.Value;
+        if (key == Key.None) return false;
+
+        if (legacyInput && Enum.TryParse<KeyCode>(key.ToString(), out var legacyKey))
+        {
+            try
+            {
+                if (Input.GetKeyDown(legacyKey)) return true;
+            }
+            catch (Il2CppInterop.Runtime.Il2CppException)
+            {
+                legacyInput = false;
+            }
+        }
+
+        var keyboard = Keyboard.current;
+        return keyboard != null && keyboard[key].wasPressedThisFrame;
+    }
+
+    private void ToggleSettings()
+    {
+        if (settings is { IsOpen: true })
+        {
+            settings.Close();
+            return;
+        }
+
+        if (settings is null)
+        {
+            if (game == null) game = Object.FindObjectOfType<GameController>();
+            if (game == null) return;
+
+            var hand = game.hand;
+            var canvas = hand == null ? null : hand.GetComponentInParent<Canvas>()?.rootCanvas;
+            var nativeControl = FindOptionalStyle(FindNativeSettingsStyle, "settings control font");
+            var font = nativeControl?.Font;
+            if (font == null && hand != null) font = FindSettingsText(hand.transform)?.font;
+            var titleFont = FindOptionalStyle(FindEventTitleFont, "event title font");
+            if (font == null) font = titleFont;
+            if (canvas == null || font == null)
+            {
+                foreach (var candidate in Object.FindObjectsOfType<Canvas>())
+                {
+                    if (!candidate.isRootCanvas || candidate.renderMode == RenderMode.WorldSpace) continue;
+
+                    var candidateText = FindSettingsText(candidate);
+                    if (candidateText == null || candidateText.font == null) continue;
+
+                    canvas = candidate;
+                    if (font == null) font = candidateText.font;
+                    break;
+                }
+            }
+
+            if (canvas == null || font == null) return;
+
+            var settingsCanvas = canvas.transform;
+            var heading = titleFont == null ? font : titleFont;
+            var copiedControl = nativeControl is null
+                ? null
+                : FindOptionalStyle(() => CopyNativeStyle(nativeControl), "settings control material");
+
+            settings = new EventSortSettings(
+                canvas: settingsCanvas,
+                font: font,
+                titleFont: heading,
+                nativeControl: copiedControl,
+                setPlacement: value => eventSort?.ChangePlacement(value),
+                adjustScale: value => eventSort?.AdjustScale(value),
+                setSort: value => eventSort?.SetEnabled(value, game),
+                setCharacters: value => characters?.SetEnabled(value));
+        }
+
+        settings.Open();
+        RefreshSettings();
+    }
+
+    private static EventSortSettings.ControlStyle CopyNativeStyle(EventSortSettings.ControlStyle style)
+    {
+        var material = new Material(style.Material);
+
+        return style with { Material = material };
+    }
+
+    private T? FindOptionalStyle<T>(Func<T?> find, string style) where T : class
+    {
+        try
+        {
+            return find();
+        }
+        catch (Exception ex)
+        {
+            Log.LogWarning($"Could not use the native {style}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static EventSortSettings.ControlStyle? FindNativeSettingsStyle()
+    {
+        var dropdownType = Il2CppType.Of<SettingDropDownController>();
+        foreach (var item in Resources.FindObjectsOfTypeAll(dropdownType))
+        {
+            var dropdown = item.TryCast<SettingDropDownController>()?.fullScreen_dropDown;
+            if (dropdown == null) continue;
+
+            var caption = dropdown.captionText;
+            if (caption == null) continue;
+
+            var font = caption.font;
+            var sourceMaterial = caption.fontSharedMaterial;
+            if (font == null || sourceMaterial == null) continue;
+
+            var style = caption.fontStyle;
+            var weight = caption.fontWeight;
+            var spacing = caption.characterSpacing;
+            return new EventSortSettings.ControlStyle(Font: font, Material: sourceMaterial, Style: style, Weight: weight, Spacing: spacing);
+        }
+
+        return null;
+    }
+
+    private static TMP_FontAsset? FindEventTitleFont()
+    {
+        var renderType = Il2CppType.Of<RiteRender>();
+        foreach (var candidate in Object.FindObjectsOfType(renderType))
+        {
+            var title = candidate.TryCast<RiteRender>()?.Title;
+            if (title != null && title.font != null) return title.font;
+        }
+
+        return null;
+    }
+
+    private static TMP_Text? FindSettingsText(Component parent)
+    {
+        // The generated generic overload with includeInactive fails verification in this game's interop.
+        var component = parent.GetComponentInChildren(Il2CppType.Of<TMP_Text>(), true);
+        return component?.TryCast<TMP_Text>();
+    }
+
+    private void RefreshSettings()
+    {
+        var placement = eventSort?.Placement ?? OverlayPlacement.BelowName;
+        var scale = eventSort?.Scale ?? 1f;
+        var sortEnabled = eventSort?.Enabled ?? false;
+        var sortAvailable = eventSort?.Available ?? false;
+        var labelsEnabled = characters?.Enabled ?? false;
+        var labelsAvailable = characters?.Available ?? false;
+
+        settings!.Refresh(placement, scale, sortEnabled, sortAvailable, labelsEnabled, labelsAvailable);
     }
 }
 

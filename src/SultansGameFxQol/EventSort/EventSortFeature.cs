@@ -1,9 +1,8 @@
 extern alias GameCommon;
 
 using System.Diagnostics;
-using System.Reflection;
-using System.Security.Cryptography;
-using BepInEx;
+using System.Reflection.PortableExecutable;
+using System.Runtime.CompilerServices;
 using BepInEx.Configuration;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
@@ -17,11 +16,13 @@ namespace SultansGameFxQol.EventSort;
 internal sealed class EventSortFeature
 {
     private const string PatchId = "local.sultansgame.fxqol.eventsort";
-    private const string SupportedGameHash = "5EE36FB3907C9EF3217DBC899CFF1CB4CF6D8B2BEFD5F5EF55CBBAB543BCCDC3";
     private const float MinScale = 0.75f;
     private const float MaxScale = 1.35f;
     private const float ScaleStep = 0.05f;
     private const int MaxAttributes = 8;
+    private const int NoSlot = -1;
+    private const string ConsumableTag = "consumable";
+    private const string RerollTag = "reroll";
 
     private static readonly HashSet<string> AttributeCodes = new(StringComparer.Ordinal)
     {
@@ -32,6 +33,7 @@ internal sealed class EventSortFeature
 
     private readonly BasePlugin host;
     private readonly List<NativeHandComparison> comparisons = new();
+    private readonly List<EventAttribute> eventAttributes = new(MaxAttributes);
     private readonly List<EventAttribute> attributes = new(MaxAttributes);
     private readonly Dictionary<nint, CardOverlay> overlays = new();
     private readonly HashSet<nint> visibleOverlays = new();
@@ -45,33 +47,39 @@ internal sealed class EventSortFeature
     private ConfigEntry<bool> diagnostics = null!;
     private ConfigEntry<OverlayPlacement> placement = null!;
     private ConfigEntry<float> scale = null!;
-    private ConfigEntry<Key> settingsKey = null!;
     private GameController? game;
     private RitePanelShowController? panel;
     private CardSlotController? selectedSlot;
     private CardController? hoveredCard;
     private CardTagController? tooltipTag;
     private RitePanelTitleController? tooltipTitle;
+    private SlotTipsController? iconTooltip;
     private Camera? hoverCamera;
     private Il2CppSystem.Func<Card, bool>? nativeSlotFilter;
     private List<NativePosition>? filterPositions;
-    private EventSortSettings? settings;
     private Harmony? harmony;
-    private EventSortFramePump? framePump;
+    private SlotRollAttributes? slotRollAttributes;
     private int eventUid;
+    private int attributeSlot = NoSlot;
     private bool dirty;
     private bool dragging;
     private bool paused;
+    private bool pendingSlotSelection;
+    private Exception? slotHookFailure;
     private bool failed;
     private bool tooltipUnavailable;
-    private bool legacyInput = true;
-    private KeyCode legacySettingsKey;
     private float scaleValue;
 
     public EventSortFeature(BasePlugin host)
     {
         this.host = host;
     }
+
+    public bool Enabled => enabled.Value;
+    public bool Available => harmony != null && !failed && slotHookFailure is null;
+    public bool SettingsOpen { private get; set; }
+    public OverlayPlacement Placement => placement.Value;
+    public float Scale => scaleValue;
 
     public void Load()
     {
@@ -82,75 +90,122 @@ internal sealed class EventSortFeature
         var range = new AcceptableValueRange<float>(MinScale, MaxScale);
         var description = new ConfigDescription("Relative size of the card attribute display.", range);
         scale = config.Bind("Display", "Scale", 1f, description);
-        settingsKey = config.Bind("Display", "SettingsKey", Key.F8, "Key that opens the display settings panel.");
-        Enum.TryParse(settingsKey.Value.ToString(), out legacySettingsKey);
         scaleValue = scale.Value;
-        if (!enabled.Value) return;
-
         try
         {
-            var installedDll = Path.Combine(Paths.GameRootPath, "GameAssembly.dll");
-            using var stream = File.OpenRead(installedDll);
-            using var sha256 = SHA256.Create();
-            var hash = Convert.ToHexString(sha256.ComputeHash(stream));
-            if (!string.Equals(hash, SupportedGameHash, StringComparison.Ordinal))
-            {
-                host.Log.LogWarning($"Unsupported GameAssembly.dll ({hash}). Event Sort is inactive.");
-                return;
-            }
-
             using var process = Process.GetCurrentProcess();
             var module = process.Modules.Cast<ProcessModule>().Single(entry => entry.ModuleName == "GameAssembly.dll");
-            var hand = NativeHandComparison.GetAddress(typeof(HandCardsController), "_Update_b__19_0", module.BaseAddress, module.ModuleMemorySize);
-            var bag = NativeHandComparison.GetAddress(typeof(HandBagController), "_Update_b__21_0", module.BaseAddress, module.ModuleMemorySize);
+            var modulePath = module.FileName ?? throw new InvalidOperationException("The path to GameAssembly.dll is unavailable.");
+            using var stream = File.OpenRead(modulePath);
+            using var image = new PEReader(stream);
+            var hand = NativeHandComparison.GetAddress(typeof(HandCardsController), module, image.PEHeaders);
+            var bag = NativeHandComparison.GetAddress(typeof(HandBagController), module, image.PEHeaders);
+
+            InstallPatches();
+            InstallComparison(hand);
+            if (bag != hand) InstallComparison(bag);
 
             instance = this;
-            InstallPatches();
-            comparisons.Add(new NativeHandComparison(hand, TryCompare));
-            if (bag != hand) comparisons.Add(new NativeHandComparison(bag, TryCompare));
-
-            framePump = host.AddComponent<EventSortFramePump>();
-            host.Log.LogInfo($"Event Sort hooks active for GameAssembly.dll {hash}.");
+            host.Log.LogInfo("Event Sort hooks active.");
         }
         catch (Exception ex)
         {
-            Unload();
             host.Log.LogError($"Could not enable Event Sort: {ex}");
+            Unload();
         }
+    }
+
+    private void InstallComparison(nint address)
+    {
+        var comparison = new NativeHandComparison(address, TryCompare);
+        comparisons.Add(comparison);
+        comparison.Apply();
     }
 
     public void Unload()
     {
-        if (framePump != null)
-        {
-            framePump.enabled = false;
-            UnityEngine.Object.Destroy(framePump);
-            framePump = null;
-        }
-
-        CloseEvent(true);
-        harmony?.UnpatchSelf();
-        harmony = null;
-        foreach (var comparison in comparisons) comparison.Dispose();
-        comparisons.Clear();
+        failed = true;
+        slotHookFailure = null;
         instance = null;
+        var log = host.Log;
+        FxQolPlugin.TryRelease(RestoreFilterPositions, log, "temporary hand positions");
+        filterPositions = null;
+        FxQolPlugin.TryRelease(CloseEvent, log, "Event Sort display state");
+        if (harmony is { } patches && FxQolPlugin.TryRelease(patches.UnpatchSelf, log, "Event Sort patches")) harmony = null;
+
+        for (var i = comparisons.Count - 1; i >= 0; i--)
+        {
+            if (FxQolPlugin.TryRelease(comparisons[i].Dispose, log, "native hand comparator")) comparisons.RemoveAt(i);
+        }
     }
 
-    internal static void Tick()
+    public void SetEnabled(bool value, GameController? currentGame)
     {
-        var feature = instance;
-        if (feature is null || feature.failed) return;
+        if (enabled.Value == value) return;
 
         try
         {
-            feature.Update();
+            ApplyEnabled(value, currentGame);
         }
         catch (Exception ex)
         {
-            feature.failed = true;
-            feature.CloseEvent(true);
-            feature.host.Log.LogError($"Event Sort stopped after an integration failure: {ex}");
+            StopAfterIntegrationFailure(ex);
         }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void ApplyEnabled(bool value, GameController? currentGame)
+    {
+        enabled.Value = value;
+        if (!value)
+        {
+            RestoreFilterPositions();
+            filterPositions = null;
+            CloseEvent();
+            return;
+        }
+
+        if (!Available || currentGame == null || !currentGame.HasRitePanelShow()) return;
+
+        var currentPanel = currentGame.ritePanel;
+        if (currentPanel == null || currentPanel.Current is not { start: false } rite) return;
+
+        OnShowRite(currentGame, rite);
+        var currentSlot = currentGame.CurrentSlot;
+        var candidates = currentPanel.Slots;
+        foreach (var slot in candidates)
+        {
+            if (slot == null || slot.Index != currentSlot) continue;
+
+            selectedSlot = slot;
+            break;
+        }
+    }
+
+    public void Tick()
+    {
+        if (slotHookFailure is { } hookFailure)
+        {
+            StopAfterIntegrationFailure(hookFailure);
+            return;
+        }
+
+        if (!Available || !Enabled) return;
+
+        try
+        {
+            Update();
+        }
+        catch (Exception ex)
+        {
+            StopAfterIntegrationFailure(ex);
+        }
+    }
+
+    private void StopAfterIntegrationFailure(Exception failure)
+    {
+        host.Log.LogError($"Event Sort stopped after an integration failure: {failure}");
+        Unload();
     }
 
     private void InstallPatches()
@@ -162,10 +217,13 @@ internal sealed class EventSortFeature
         Patch(typeof(GameController), nameof(GameController.ChangeCurrentBag), nameof(MarkDirty));
         Patch(typeof(GameController), nameof(GameController.ClearQualifiedBags), nameof(OnClearSlot));
         Patch(typeof(GameController), nameof(GameController.HandCardSort), nameof(OnSortHand), prefix: true);
-        var nativeFilter = AccessTools.DeclaredMethod(typeof(GameController), nameof(GameController.HandCardSortByCondition));
+        var filterParameters = new[] { typeof(Il2CppSystem.Func<Card, bool>), typeof(bool) };
+        var nativeFilter = AccessTools.DeclaredMethod(typeof(GameController), nameof(GameController.HandCardSortByCondition), filterParameters)
+            ?? throw new MissingMethodException(nameof(GameController), nameof(GameController.HandCardSortByCondition));
         var filterStart = new HarmonyMethod(typeof(EventSortFeature), nameof(OnNativeFilterStart));
         var filterFinish = new HarmonyMethod(typeof(EventSortFeature), nameof(OnNativeFilterFinish));
         harmony.Patch(nativeFilter, prefix: filterStart, finalizer: filterFinish);
+        Patch(typeof(InputManagerNew), nameof(InputManagerNew.SetSelectionGameObject), nameof(OnSelectFilteredCard), prefix: true);
         Patch(typeof(Datapool), nameof(Datapool.SavePlayer), nameof(OnSavePlayer), prefix: true);
         Patch(typeof(GameController), nameof(GameController.OnDestroy), nameof(OnGameDestroyed));
         Patch(typeof(RitePanelShowController), nameof(RitePanelShowController.OnClose), nameof(OnCloseRite));
@@ -192,10 +250,10 @@ internal sealed class EventSortFeature
         else harmony!.Patch(target, postfix: new HarmonyMethod(patch));
     }
 
-    private static void OnShowRite(GameController __instance, Rite __0)
+    private static void OnShowRite(GameController __instance, Rite? __0)
     {
         var feature = instance;
-        if (feature is null || feature.failed || __0 is null) return;
+        if (feature is null || !feature.Available || !feature.Enabled || __0 is null) return;
 
         feature.game = __instance;
         feature.panel = __instance.ritePanel;
@@ -205,6 +263,8 @@ internal sealed class EventSortFeature
             feature.paused = false;
             feature.selectedSlot = null;
             feature.nativeSlotFilter = null;
+            feature.slotRollAttributes = null;
+            feature.attributeSlot = NoSlot;
         }
 
         feature.dirty = true;
@@ -212,7 +272,7 @@ internal sealed class EventSortFeature
 
     private static void OnUpdateHand(GameController __instance)
     {
-        if (instance is not { } feature || feature.failed) return;
+        if (instance is not { } feature || !feature.Available || !feature.Enabled) return;
 
         feature.game = __instance;
         MarkDirty();
@@ -226,23 +286,36 @@ internal sealed class EventSortFeature
     private static void OnCloseRite(RitePanelShowController __instance)
     {
         if (instance is { panel: not null } feature && feature.panel.Pointer == __instance.Pointer)
-            feature.CloseEvent(false);
+            feature.CloseEvent();
     }
 
     private static void OnGameDestroyed()
     {
         if (instance is not { } feature) return;
 
-        feature.CloseEvent(true);
+        feature.CloseEvent();
         feature.game = null;
     }
 
     private static void OnChooseSlot(CardSlotController __0)
     {
-        if (instance is not { panel: not null, game: not null } feature || feature.failed) return;
+        if (instance is not { panel: not null, game: not null } feature || !feature.Available || !feature.Enabled) return;
 
-        feature.selectedSlot = __0 != null && feature.game.CurrentSlot == __0.Index ? __0 : null;
-        feature.dirty = true;
+        try
+        {
+            feature.TrackSelectedSlot(__0);
+        }
+        catch (Exception ex)
+        {
+            feature.slotHookFailure = ex;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void TrackSelectedSlot(CardSlotController slot)
+    {
+        selectedSlot = slot != null && game!.CurrentSlot == slot.Index ? slot : null;
+        dirty = true;
     }
 
     private static void OnClearSlot()
@@ -254,10 +327,27 @@ internal sealed class EventSortFeature
         feature.dirty = true;
     }
 
-    private static void OnNativeFilterStart(Il2CppSystem.Func<Card, bool> __0, out bool __state)
+    private static void OnNativeFilterStart(GameController __instance, Il2CppSystem.Func<Card, bool> __0, bool __1, out bool __state)
     {
         __state = false;
-        if (instance is not { panel: not null, attributes.Count: > 0, filterPositions: null } feature || feature.failed) return;
+        if (instance is not { panel: not null, attributes.Count: > 0, filterPositions: null } feature || !feature.Available || !feature.Enabled) return;
+
+        try
+        {
+            feature.BeginNativeFilter(__instance, __0, __1);
+            __state = true;
+        }
+        catch (Exception ex)
+        {
+            // Leave the original filter running and remove the hooks from the frame pump after it returns.
+            feature.slotHookFailure = ex;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void BeginNativeFilter(GameController controller, Il2CppSystem.Func<Card, bool> filter, bool select)
+    {
+        SelectAttributes(controller.CurrentSlot);
 
         // The vanilla filter rewrites hand positions. Use its matching rule and keep the layout changes temporary.
         var positions = new List<NativePosition>();
@@ -268,22 +358,116 @@ internal sealed class EventSortFeature
             if (card != null && NativeCard.IsHandCard(card)) positions.Add(new NativePosition(card, card.bag, card.bagpos));
         }
 
-        feature.nativeSlotFilter = __0;
-        feature.filterPositions = positions;
-        feature.dirty = true;
-        __state = true;
+        nativeSlotFilter = filter;
+        filterPositions = positions;
+        pendingSlotSelection = select;
+        dirty = true;
     }
 
     private static void OnNativeFilterFinish(bool __state)
     {
         if (!__state || instance is not { } feature) return;
 
-        feature.RestoreFilterPositions();
-        feature.filterPositions = null;
+        feature.pendingSlotSelection = false;
+        try
+        {
+            feature.RestoreFilterPositions();
+            feature.filterPositions = null;
+        }
+        catch (Exception ex)
+        {
+            feature.slotHookFailure ??= ex;
+        }
     }
 
-    private static void OnSavePlayer() => instance?.RestoreFilterPositions();
+    private static void OnSelectFilteredCard(ref GameObject __0)
+    {
+        if (instance is not { pendingSlotSelection: true } feature || !feature.Available || !feature.Enabled) return;
 
+        try
+        {
+            var sortedCard = feature.SelectFilteredCard(__0);
+            if (sortedCard != null) __0 = sortedCard;
+        }
+        catch (Exception ex)
+        {
+            feature.slotHookFailure = ex;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private GameObject? SelectFilteredCard(GameObject selection)
+    {
+        if (selection == null) return null;
+
+        var nativeCard = selection.GetComponent<CardController>()?.card;
+        if (nativeCard == null || nativeCard.gameObject != selection || !NativeCard.IsCurrentHandCard(nativeCard)) return null;
+
+        // Only redirect the native filter's selection of an eligible card from the active hand.
+        var filter = nativeSlotFilter;
+        if (filter == null || !filter.Invoke(nativeCard)) return null;
+
+        pendingSlotSelection = false;
+
+        return FindFirstEligibleCard(nativeCard.bag, filter);
+    }
+
+    private GameObject? FindFirstEligibleCard(int group, Il2CppSystem.Func<Card, bool> filter)
+    {
+        if (filterPositions is not { } positions) return null;
+
+        originalGroups.TryGetValue(group, out var baseline);
+        GameObject? first = null;
+        var firstOrder = default(HandOrder);
+        var firstRank = int.MaxValue;
+        Span<int> values = stackalloc int[MaxAttributes];
+        foreach (var position in positions)
+        {
+            var card = position.Card;
+            if (card.bag != group || !NativeCard.IsCurrentHandCard(card) || !filter.Invoke(card)) continue;
+
+            var view = card.gameObject;
+            if (view == null || !view.activeInHierarchy) continue;
+
+            if (paused)
+            {
+                var controller = view.GetComponent<CardController>();
+                if (controller == null || !ranks.TryGetValue(controller.Pointer, out var rank) || rank >= firstRank) continue;
+
+                firstRank = rank;
+            }
+            else
+            {
+                var index = baseline?.IndexOf(card.uid) ?? -1;
+                if (index < 0) index = (baseline?.Count ?? 0) + position.Position;
+
+                var order = ScoreCard(card, matches: true, activeFilter: true, values: values) with { Baseline = index };
+                if (first != null && HandOrder.Compare(order, firstOrder) >= 0) continue;
+
+                firstOrder = order;
+            }
+
+            first = view;
+        }
+
+        return first;
+    }
+
+    private static void OnSavePlayer()
+    {
+        if (instance is not { filterPositions: not null } feature) return;
+
+        try
+        {
+            feature.RestoreFilterPositions();
+        }
+        catch (Exception ex)
+        {
+            feature.slotHookFailure ??= ex;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private void RestoreFilterPositions()
     {
         if (filterPositions is not { } positions) return;
@@ -330,7 +514,7 @@ internal sealed class EventSortFeature
 
     private static bool OnSortHand()
     {
-        if (instance is not { panel: not null, attributes.Count: > 0 } feature || feature.failed) return true;
+        if (instance is not { panel: not null, attributes.Count: > 0 } feature || !feature.Available || !feature.Enabled) return true;
 
         feature.paused = false;
         feature.dirty = true;
@@ -340,7 +524,7 @@ internal sealed class EventSortFeature
 
     private static bool OnManualOrder(CardController __0, CardController __1)
     {
-        if (instance is not { panel: not null, attributes.Count: > 0 } feature || feature.failed) return true;
+        if (instance is not { panel: not null, attributes.Count: > 0 } feature || !feature.Available || !feature.Enabled) return true;
         if (__0 == null || __1 == null || __0.Pointer == __1.Pointer || __0.card.bag != __1.card.bag) return true;
         if (!feature.ranks.TryGetValue(__0.Pointer, out var left) || !feature.ranks.TryGetValue(__1.Pointer, out var right)) return true;
 
@@ -354,7 +538,7 @@ internal sealed class EventSortFeature
     private bool TryCompare(nint left, nint right, out int comparison)
     {
         comparison = 0;
-        if (ranks.Count == 0) return false;
+        if (failed || slotHookFailure is not null || ranks.Count == 0) return false;
 
         var leftRanked = ranks.TryGetValue(left, out var first);
         var rightRanked = ranks.TryGetValue(right, out var second);
@@ -370,21 +554,25 @@ internal sealed class EventSortFeature
     {
         if (game == null) return;
 
-        if (SettingsPressed()) ToggleSettings();
-        UpdateIconTooltip();
-        if (!dirty || panel == null) return;
+        if (!dirty || panel == null)
+        {
+            UpdateIconTooltip();
+            return;
+        }
+
         if (dragging && (Mouse.current?.leftButton.isPressed ?? false)) return;
 
         dragging = false;
         dirty = false;
         if (!game.HasRitePanelShow() || panel.Current is not { start: false })
         {
-            CloseEvent(false);
+            CloseEvent();
             return;
         }
 
         var start = diagnostics.Value ? Stopwatch.GetTimestamp() : 0;
         ReadAttributes();
+        SelectAttributes(game.CurrentSlot);
         if (attributes.Count == 0)
         {
             ResetHand();
@@ -393,6 +581,7 @@ internal sealed class EventSortFeature
 
         ReadSlots();
         RefreshHand();
+        UpdateIconTooltip();
         if (start != 0)
         {
             var elapsed = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
@@ -402,7 +591,7 @@ internal sealed class EventSortFeature
 
     private void ReadAttributes()
     {
-        attributes.Clear();
+        eventAttributes.Clear();
         var displayed = panel!.RiteTitle.tagTips;
         if (displayed == null) return;
 
@@ -412,14 +601,87 @@ internal sealed class EventSortFeature
             var tag = view.Tag;
             if (view.TagNode == null || !AttributeCodes.Contains(view.TagNode.code) || view.image == null || view.image.sprite == null) continue;
 
-            if (attributes.Exists(attribute => attribute.Tag == tag)) continue;
-            attributes.Add(new EventAttribute(tag, view.TagNode, view.image.sprite, view.textValue.font));
+            if (eventAttributes.Exists(attribute => attribute.Tag == tag)) continue;
+            eventAttributes.Add(new EventAttribute(tag, view.TagNode, view.image.sprite, view.textValue.font));
+        }
+    }
+
+    private void SelectAttributes(int slot)
+    {
+        attributes.Clear();
+        if (slot >= 0 && eventAttributes.Count > 0)
+        {
+            slotRollAttributes ??= ReadSlotRollAttributes();
+            if (slotRollAttributes.Find(slot) is { } tags)
+            {
+                foreach (var attribute in eventAttributes)
+                {
+                    if (tags.Contains(attribute.TagNode.code)) attributes.Add(attribute);
+                }
+
+                if (attributes.Count != tags.Count) attributes.Clear();
+            }
+        }
+
+        if (slot != attributeSlot) ClearIconTooltip();
+
+        attributeSlot = slot;
+        if (attributes.Count == 0) attributes.AddRange(eventAttributes);
+    }
+
+    private SlotRollAttributes ReadSlotRollAttributes()
+    {
+        var result = new SlotRollAttributes();
+        var node = panel!.Current?.data;
+        if (node == null) return result;
+
+        try
+        {
+            ReadSettlements(node.settlement_prior);
+            ReadSettlements(node.settlement);
+            ReadSettlements(node.settlement_extre);
+        }
+        catch (Exception ex)
+        {
+            host.Log.LogWarning($"Could not read slot-specific roll attributes: {ex.Message}");
+            return new SlotRollAttributes();
+        }
+
+        return result;
+
+        void ReadSettlements(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppReferenceArray<RiteNode.Settlement>? settlements)
+        {
+            if (settlements == null) return;
+
+            foreach (var settlement in settlements) ReadCondition(settlement?.condition);
+        }
+
+        void ReadCondition(ICondition? condition)
+        {
+            if (condition == null) return;
+
+            if (condition.TryCast<ConditionContainer>() is { conditions: { } children })
+            {
+                foreach (var child in children) ReadCondition(child);
+                return;
+            }
+
+            if (condition.TryCast<FuncCompare>() is not { } roll) return;
+
+            var type = roll.type.AsSpan();
+            if (type.Length < 2 || type[0] != 'r' || !int.TryParse(type[1..], out _)) return;
+
+            var tokens = roll.tokens;
+            var expression = new List<string>(tokens.Count);
+            foreach (var token in tokens) expression.Add(token);
+
+            result.AddRoll(expression);
         }
     }
 
     private void UpdateIconTooltip()
     {
-        if (tooltipUnavailable || panel == null || dragging || overlays.Count == 0 || settings is { IsOpen: true }
+        if (tooltipUnavailable || panel == null || dragging || overlays.Count == 0 || SettingsOpen
             || hoveredCard == null && placement.Value != OverlayPlacement.AboveCard)
         {
             ClearIconTooltip();
@@ -454,29 +716,103 @@ internal sealed class EventSortFeature
 
         tooltipTitle = panel.RiteTitle;
         tooltipTag = target;
-        ApplyIconTooltip(tooltipTitle, target, true);
+        ShowIconTooltip(tooltipTitle, target);
     }
 
     private void ClearIconTooltip()
     {
-        var tag = tooltipTag;
         var title = tooltipTitle;
+        var tip = iconTooltip;
         tooltipTag = null;
         tooltipTitle = null;
+        iconTooltip = null;
+        if (tip is null) return;
 
-        if (!tooltipUnavailable && tag != null && title != null) ApplyIconTooltip(title, tag, false);
+        try
+        {
+            if (TryRetireNativeTooltip(title, tip)) return;
+        }
+        catch (Exception ex)
+        {
+            tooltipUnavailable = true;
+            host.Log.LogWarning($"Could not retire the native attribute tooltip: {ex.Message}");
+        }
+
+        if (!FxQolPlugin.TryRelease(() => DestroyIconTooltip(tip), host.Log, "attribute tooltip"))
+            tooltipUnavailable = true;
     }
 
-    private void ApplyIconTooltip(RitePanelTitleController title, CardTagController tag, bool show)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TryRetireNativeTooltip(RitePanelTitleController? title, SlotTipsController tip)
+    {
+        if (tip == null) return true;
+        if (title == null || title.slotTips != tip) return false;
+
+        title.DestroyTips();
+
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void DestroyIconTooltip(SlotTipsController tip)
+    {
+        if (tip != null) UnityEngine.Object.Destroy(tip.gameObject);
+    }
+
+    private void ShowIconTooltip(RitePanelTitleController title, CardTagController tag)
     {
         try
         {
-            title.OnTagHover(tag, show);
+            var previous = title.slotTips;
+            try
+            {
+                title.OnTagHover(tag, true);
+            }
+            finally
+            {
+                var current = title.slotTips;
+                if (current != previous) iconTooltip = current;
+            }
+
+            if (iconTooltip != null && game != null) RaiseIconTooltip(iconTooltip, game.hand);
         }
         catch (Il2CppInterop.Runtime.Il2CppException ex)
         {
             tooltipUnavailable = true;
             host.Log.LogWarning($"The native attribute tooltip is unavailable: {ex.Message}");
+            ClearIconTooltip();
+        }
+    }
+
+    private static void RaiseIconTooltip(SlotTipsController tip, Transform hand)
+    {
+        var handCanvas = hand.GetComponentInParent<Canvas>();
+        var tipParent = tip.transform.parent;
+        if (handCanvas == null || tipParent == null) return;
+
+        var front = tipParent.GetComponentInParent<Canvas>();
+        if (front == null) return;
+
+        Consider(front.rootCanvas);
+        Consider(handCanvas.rootCanvas);
+        Consider(handCanvas);
+        foreach (var canvas in hand.GetComponentsInChildren<Canvas>()) Consider(canvas);
+
+        // Keep the native tooltip's parent and positioning while drawing it above the hand.
+        var tooltipCanvas = tip.GetComponent<Canvas>();
+        if (tooltipCanvas == null) tooltipCanvas = tip.gameObject.AddComponent<Canvas>();
+
+        tooltipCanvas.overrideSorting = true;
+        tooltipCanvas.sortingLayerID = front.sortingLayerID;
+        tooltipCanvas.sortingOrder = front.sortingOrder + 1;
+
+        void Consider(Canvas canvas)
+        {
+            if (!canvas.isActiveAndEnabled || (!canvas.isRootCanvas && !canvas.overrideSorting)) return;
+
+            var layer = SortingLayer.GetLayerValueFromID(canvas.sortingLayerID);
+            var frontLayer = SortingLayer.GetLayerValueFromID(front.sortingLayerID);
+            if (layer > frontLayer || (layer == frontLayer && canvas.sortingOrder > front.sortingOrder)) front = canvas;
         }
     }
 
@@ -511,34 +847,45 @@ internal sealed class EventSortFeature
             var card = controller.card;
             if (card == null || !NativeCard.IsCurrentHandCard(card)) continue;
 
-            var rank = new HandOrder(true, false, false, 0, 0);
-            var isCharacter = NativeCard.IsChar(card);
             var matches = nativeSlotFilter != null
                 ? nativeSlotFilter.Invoke(card)
                 : selectedSlot == null || selectedSlot.IsCardSatisified(card);
-            if (isCharacter)
-            {
-                long score = 0;
-                for (var i = 0; i < attributes.Count; i++)
-                {
-                    values[i] = NativeCard.GetTagWithDiff(card, attributes[i].Tag, out _);
-                    score += values[i];
-                }
 
-                var eligible = matches && (activeFilter || slots.Exists(slot => slot.IsCardSatisified(card)));
-                rank = new HandOrder(matches, true, eligible, score, 0);
-                RefreshOverlay(controller, values, compact);
-            }
-            else
-            {
-                rank = rank with { MatchesSlot = matches };
-            }
+            var rank = ScoreCard(card, matches, activeFilter, values);
+            if (rank.Scored) RefreshOverlay(controller, values, compact);
 
             cards.Add(new RankedCard(controller.Pointer, card.uid, card.bag, card.bagpos, controller.transform.GetSiblingIndex(), rank));
         }
 
         HideUnusedOverlays();
         if (!paused) RankCards();
+    }
+
+    private HandOrder ScoreCard(Card card, bool matches, bool activeFilter, Span<int> values)
+    {
+        var character = NativeCard.IsChar(card);
+        if (!character && (!matches || card.Type != "item")) return new HandOrder { MatchesSlot = matches };
+
+        values = values[..attributes.Count];
+        for (var i = 0; i < values.Length; i++) values[i] = NativeCard.GetTagWithDiff(card, attributes[i].Tag, out _);
+
+        // The game multiplies effective tag values by stack size, but a consumable contributes one copy.
+        var copies = character ? 1 : card.count;
+        if (copies <= 1 || NativeCard.GetTag(card, ConsumableTag) <= 0) copies = 1;
+        var rerolls = character ? 0 : NativeCard.GetTagWithDiff(card, RerollTag, out _);
+        var contribution = RollContribution.Normalize(values, rerolls, copies);
+
+        var contributes = character || contribution.HasAttributes || contribution.Rerolls > 0;
+        var eligible = matches && contributes && (activeFilter || slots.Exists(slot => slot.IsCardSatisified(card)));
+        var scored = character || eligible;
+
+        return new HandOrder(
+            MatchesSlot: matches,
+            Scored: scored,
+            Eligible: eligible,
+            Score: contribution.AttributeTotal,
+            Rerolls: contribution.Rerolls,
+            Baseline: 0);
     }
 
     private void RankCards()
@@ -609,85 +956,34 @@ internal sealed class EventSortFeature
         foreach (var pointer in inactiveOverlays) overlays.Remove(pointer);
     }
 
-    private void ToggleSettings()
-    {
-        if (settings is { IsOpen: true })
-        {
-            settings.Close();
-            return;
-        }
-
-        var canvas = game!.hand.GetComponentInParent<Canvas>()?.rootCanvas;
-        if (canvas == null) return;
-
-        if (settings is null)
-        {
-            var label = game.hand.GetComponentInChildren<TMPro.TMP_Text>();
-            if (label == null) return;
-
-            settings = new EventSortSettings(canvas.transform, label.font, ChangePlacement, AdjustScale);
-        }
-
-        settings.Refresh(placement.Value, scaleValue);
-        settings.Open();
-    }
-
-    private bool SettingsPressed()
-    {
-        var key = settingsKey.Value;
-        if (key == Key.None) return false;
-
-        if (legacyInput && legacySettingsKey != KeyCode.None)
-        {
-            try
-            {
-                if (Input.GetKeyDown(legacySettingsKey)) return true;
-            }
-            catch (Il2CppInterop.Runtime.Il2CppException)
-            {
-                legacyInput = false;
-            }
-        }
-
-        var keyboard = Keyboard.current;
-
-        return keyboard != null && keyboard[key].wasPressedThisFrame;
-    }
-
-    private void ChangePlacement(OverlayPlacement value)
+    public void ChangePlacement(OverlayPlacement value)
     {
         placement.Value = value;
-        settings?.Refresh(value, scaleValue);
         MarkDirty();
     }
 
-    private void AdjustScale(float direction)
+    public void AdjustScale(float direction)
     {
         scaleValue = Mathf.Clamp(scaleValue + ScaleStep * direction, MinScale, MaxScale);
         scale.Value = scaleValue;
-        settings?.Refresh(placement.Value, scaleValue);
         MarkDirty();
     }
 
-    private void CloseEvent(bool destroySettings)
+    private void CloseEvent()
     {
         hoveredCard = null;
         hoverCamera = null;
         panel = null;
         selectedSlot = null;
         nativeSlotFilter = null;
+        slotRollAttributes = null;
+        attributeSlot = NoSlot;
         eventUid = 0;
         dirty = false;
         dragging = false;
         paused = false;
         originalGroups.Clear();
         ResetHand();
-
-        if (destroySettings)
-        {
-            settings?.Destroy();
-            settings = null;
-        }
     }
 
     private void ResetHand()
@@ -697,6 +993,7 @@ internal sealed class EventSortFeature
 
         overlays.Clear();
         visibleOverlays.Clear();
+        eventAttributes.Clear();
         attributes.Clear();
         cards.Clear();
         slots.Clear();
@@ -706,13 +1003,4 @@ internal sealed class EventSortFeature
     private readonly record struct NativePosition(Card Card, int Group, int Position);
 
     private readonly record struct RankedCard(nint Controller, int Id, int Group, int NativePosition, int Sibling, HandOrder Order);
-}
-
-public sealed class EventSortFramePump : MonoBehaviour
-{
-    public EventSortFramePump(IntPtr pointer) : base(pointer)
-    {
-    }
-
-    public void LateUpdate() => EventSortFeature.Tick();
 }

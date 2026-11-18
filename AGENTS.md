@@ -2,9 +2,9 @@
 
 ## What the mod does
 
-Sultan's Game Fx QoL is a BepInEx plugin. Event Sort, its first feature, helps players choose characters for unstarted events. When an event displays attribute checks, the mod temporarily ranks characters in the current hand group. Eligible characters appear first, then characters rank by the sum of their current values for the displayed attributes, highest first. When ranking with a slot selected, matching cards go first, matching characters are scored, and nonmatching cards follow the underlying hand order.
+Sultan's Game Fx QoL is a BepInEx plugin. Event Sort temporarily ranks characters and eligible support items in the current hand group when an unstarted event displays attribute checks. Eligible scored cards appear first, ordered by their total across the displayed attributes, highest first. Item rerolls break ties, then cards follow the underlying hand order. Consumable attributes and rerolls are counted per copy. When a slot is selected, matching cards go first and nonmatching cards follow the underlying hand order.
 
-Character cards show the game's attribute icons and current values, including zero and negative values, below the card name by default. Hovering an icon uses the game's tooltip when supported. Rearranging ranked cards pauses automatic ranking until you use the hand-sort button or open an event anew. Closing the event clears the overlays and restores the prior hand order.
+Scored cards show the game's attribute icons and current values, including zero and negative values, below the card name by default. Hovering an icon uses the game's tooltip when supported. Rearranging ranked cards pauses automatic ranking until you use the hand-sort button or open an event anew. Closing the event clears the overlays and restores the prior hand order.
 
 Event character labels is a separate feature that shows named participants beneath map event titles.
 
@@ -29,6 +29,7 @@ By default, the script finds the Steam install, builds the plugin, and installs 
 
 ## Runtime changes and tests
 
-- The native hooks are gated by the `GameAssembly.dll` hash for Steam build `25901963`. After a game update, verify the generated interop and native signatures before changing the hash. Preserve the original IL2CPP `MethodInfo` when forwarding the native comparator.
+- Attempt startup on every game build regardless of hash. Prefer supported APIs and semantic capabilities over fixed addresses or compiler-generated ordinals. Resolve and validate hooks at startup. If resolution, validation, or installation fails, roll back partial setup and disable only the affected feature. Keep the vanilla game playable.
+- For native hooks, verify the generated interop and native signatures and the resolved executable target before detouring. Preserve the original IL2CPP `MethodInfo` when forwarding the native comparator.
 - Keep event rank temporary. Preserve native slot eligibility and the player's saved hand order.
 - For placement tests, back up the active Steam profile under `%USERPROFILE%/AppData/LocalLow/DoubleCross/SultansGame/SAVEDATA/` and use an untouched event. Use **Reverse Current Event** to undo your placement and verify the card and slot returned to their prior state. Close the event and check the prior hand order. Get the player's permission before clicking **End Day**.

@@ -1,6 +1,12 @@
 namespace SultansGameFxQol.EventSort;
 
-internal readonly record struct HandOrder(bool MatchesSlot, bool Character, bool Eligible, long Score, int Baseline)
+internal readonly record struct HandOrder(
+    bool MatchesSlot,
+    bool Scored,
+    bool Eligible,
+    long Score,
+    int Rerolls,
+    int Baseline)
 {
     public static int Compare(HandOrder left, HandOrder right)
     {
@@ -9,19 +15,40 @@ internal readonly record struct HandOrder(bool MatchesSlot, bool Character, bool
 
         if (left.MatchesSlot)
         {
-            result = right.Character.CompareTo(left.Character);
+            result = right.Scored.CompareTo(left.Scored);
             if (result != 0) return result;
 
-            if (left.Character)
+            if (left.Scored)
             {
                 result = right.Eligible.CompareTo(left.Eligible);
                 if (result != 0) return result;
 
                 result = right.Score.CompareTo(left.Score);
                 if (result != 0) return result;
+
+                result = right.Rerolls.CompareTo(left.Rerolls);
+                if (result != 0) return result;
             }
         }
 
         return left.Baseline.CompareTo(right.Baseline);
+    }
+}
+
+internal readonly record struct RollContribution(long AttributeTotal, int Rerolls, bool HasAttributes)
+{
+    public static RollContribution Normalize(Span<int> attributes, int rerolls, int copies)
+    {
+        long total = 0;
+        var hasAttributes = false;
+        for (var i = 0; i < attributes.Length; i++)
+        {
+            var value = attributes[i] / copies;
+            attributes[i] = value;
+            total += value;
+            hasAttributes |= value != 0;
+        }
+
+        return new RollContribution(total, rerolls / copies, hasAttributes);
     }
 }

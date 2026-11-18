@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../SultansGameFxQol/EventCharacters/CharacterRequirements.cs" Link="CharacterRequirements.cs" />
+    <Compile Include="../SultansGameFxQol/EventSort/HandOrder.cs" Link="HandOrder.cs" />
+    <Compile Include="../SultansGameFxQol/EventSort/SlotRollAttributes.cs" Link="SlotRollAttributes.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />

@@ -1,11 +1,13 @@
 # Sultan's Game Fx QoL
 
+Press **F8** to open the plugin menu in game when loaded into a save (or a new game start).
+
 ## Event Sort
 
-Open an event with stat checks to see the relevant stat values below each character card’s name. Select a slot to rank the characters that fit it.
-Eligible characters appear first, sorted from highest to lowest total across those stats.
+Open an event with stat checks to see the relevant stat values below the names of character cards and eligible support items such as Intelligence.
+Select a slot to rank the cards that fit it. Eligible scored cards appear first, sorted from highest to lowest total across those stats.
 
-Hover over an icon for its tooltip. Rearranging cards pauses sorting. Use the hand-sort button to resume, or close the event to restore the previous hand order. Press **F8** for display settings.
+Hover over an icon for its tooltip. Rearranging cards pauses sorting. Use the hand-sort button to resume, or close the event to restore the previous hand order.
 
 ## Event character labels
 
@@ -15,7 +17,7 @@ Map events show named participants beneath the title when a slot requires or opt
 
 ## Build and install
 
-Requires the Windows x64 Steam version of Sultan’s Game (build `25901963`), BepInEx `6.0.0-be.793` for Unity IL2CPP, PowerShell 7, and a .NET SDK that can target `net6.0`. Event Sort stays inactive if the game binary’s hash differs from the supported build.
+Requires the Windows x64 Steam version of Sultan’s Game, BepInEx `6.0.0-be.793` for Unity IL2CPP, PowerShell 7, and a .NET SDK that can target `net6.0`. The plugin attempts to load on any game build. If a feature's hooks fail their compatibility checks or fail to install, that feature is disabled and the reason is logged.
 
 1. Extract BepInEx into the game directory. Launch the game once to generate `BepInEx/interop`, then exit. [BepInEx IL2CPP installation guide](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
 2. With the game closed, run [build.ps1](build.ps1) from the repository root in PowerShell 7.
