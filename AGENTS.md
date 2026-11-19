@@ -4,7 +4,7 @@
 
 Sultan's Game Fx QoL is a BepInEx plugin. Event Sort temporarily ranks characters and eligible support items in the current hand group when an unstarted event displays attribute checks. Eligible scored cards appear first, ordered by their total across the displayed attributes, highest first. Item rerolls break ties, then cards follow the underlying hand order. Consumable attributes and rerolls are counted per copy. When a slot is selected, matching cards go first and nonmatching cards follow the underlying hand order.
 
-Scored cards show the game's attribute icons and current values, including zero and negative values, below the card name by default. Hovering an icon uses the game's tooltip when supported. Rearranging ranked cards pauses automatic ranking until you use the hand-sort button or open an event anew. Closing the event clears the overlays and restores the prior hand order.
+Scored cards in the hand and in player slots show the game's attribute icons and current values, including zero and negative values, below the card name by default. The overlays stay visible while the event is in progress. Hovering an icon uses the game's tooltip when supported. Rearranging ranked cards pauses automatic ranking until you use the hand-sort button, start the event, or close it. Closing the event clears the overlays and restores the prior hand order.
 
 Event character labels is a separate feature that shows named participants beneath map event titles. The Encyclopedia map label lists Lady Becky only when the current card is Gold tier.
 
