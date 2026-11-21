@@ -4,9 +4,9 @@ Press **F8** to open the plugin menu in game when loaded into a save (or a new g
 
 ## Event Sort
 
-Open an event with stat checks to see the relevant stat values below the names of character cards and eligible support items such as Intelligence.
+Open an event with stat checks to see the relevant stat values below the names of character cards, equipment and eligible support items such as Intelligence.
 Cards in the hand and in player slots continue to show their stats while the event is in progress.
-Select a slot to rank the cards that fit it. Eligible scored cards appear first, sorted from highest to lowest total across those stats.
+Select a slot to rank the cards that fit it. Eligible scored cards appear first, sorted from highest to lowest total across those stats. Equipment follows the characters and support items, sorted the same way.
 
 Hover over an icon for its tooltip. Rearranging cards pauses sorting. Use the hand-sort button to resume, or close the event to restore the previous hand order.
 

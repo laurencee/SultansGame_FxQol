@@ -23,6 +23,7 @@ internal sealed class EventSortFeature
     private const int NoSlot = -1;
     private const string ConsumableTag = "consumable";
     private const string RerollTag = "reroll";
+    private const string EquipmentTag = "equipment";
 
     private static readonly HashSet<string> AttributeCodes = new(StringComparer.Ordinal)
     {
@@ -86,7 +87,11 @@ internal sealed class EventSortFeature
     {
         var config = host.Config;
         enabled = config.Bind("General", "Enabled", true, "Enable event sorting and card attributes.");
-        diagnostics = config.Bind("General", "LogRefreshTime", false, "Log the elapsed time of event hand refreshes.");
+        diagnostics = config.Bind(
+            "General",
+            "LogRefreshTime",
+            false,
+            "Log the elapsed time of event hand refreshes at Debug level. Enable Debug in the BepInEx.cfg LogLevels settings to see it.");
         placement = config.Bind("Display", "Placement", OverlayPlacement.BelowName, "Position of the attributes on hand and slotted cards.");
         var range = new AcceptableValueRange<float>(MinScale, MaxScale);
         var description = new ConfigDescription("Relative size of the card attribute display.", range);
@@ -637,7 +642,7 @@ internal sealed class EventSortFeature
         if (start != 0)
         {
             var elapsed = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
-            host.Log.LogInfo($"Event {rite.id}: {cards.Count} hand cards, {visibleOverlays.Count} overlays, {elapsed:F2} ms refresh.");
+            host.Log.LogDebug($"Event {rite.id}: {cards.Count} hand cards, {visibleOverlays.Count} overlays, {elapsed:F2} ms refresh.");
         }
     }
 
@@ -935,7 +940,8 @@ internal sealed class EventSortFeature
     private HandOrder ScoreCard(Card card, bool matches, bool activeFilter, Span<int> values)
     {
         var character = NativeCard.IsChar(card);
-        if (!character && (!matches || card.Type != "item")) return new HandOrder { MatchesSlot = matches };
+        var equipment = !character && NativeCard.GetTag(card, EquipmentTag) > 0;
+        if (!character && !equipment && (!matches || card.Type != "item")) return new HandOrder { MatchesSlot = matches };
 
         values = values[..attributes.Count];
         for (var i = 0; i < values.Length; i++) values[i] = NativeCard.GetTagWithDiff(card, attributes[i].Tag, out _);
@@ -948,11 +954,12 @@ internal sealed class EventSortFeature
 
         var contributes = character || contribution.HasAttributes || contribution.Rerolls > 0;
         var eligible = matches && contributes && (activeFilter || slots.Exists(slot => slot.IsCardSatisified(card)));
-        var scored = character || eligible;
+        var scored = character || equipment || eligible;
 
         return new HandOrder(
             MatchesSlot: matches,
             Scored: scored,
+            Equipment: equipment,
             Eligible: eligible,
             Score: contribution.AttributeTotal,
             Rerolls: contribution.Rerolls,

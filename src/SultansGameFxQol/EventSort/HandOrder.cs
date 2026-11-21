@@ -3,6 +3,7 @@ namespace SultansGameFxQol.EventSort;
 internal readonly record struct HandOrder(
     bool MatchesSlot,
     bool Scored,
+    bool Equipment,
     bool Eligible,
     long Score,
     int Rerolls,
@@ -20,6 +21,9 @@ internal readonly record struct HandOrder(
 
             if (left.Scored)
             {
+                result = left.Equipment.CompareTo(right.Equipment);
+                if (result != 0) return result;
+
                 result = right.Eligible.CompareTo(left.Eligible);
                 if (result != 0) return result;
 

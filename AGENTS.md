@@ -2,7 +2,7 @@
 
 ## What the mod does
 
-Sultan's Game Fx QoL is a BepInEx plugin. Event Sort temporarily ranks characters and eligible support items in the current hand group when an unstarted event displays attribute checks. Eligible scored cards appear first, ordered by their total across the displayed attributes, highest first. Item rerolls break ties, then cards follow the underlying hand order. Consumable attributes and rerolls are counted per copy. When a slot is selected, matching cards go first and nonmatching cards follow the underlying hand order.
+Sultan's Game Fx QoL is a BepInEx plugin. Event Sort temporarily ranks characters, equipment and eligible support items in the current hand group when an unstarted event displays attribute checks. Eligible scored cards appear first, ordered by their total across the displayed attributes, highest first. Equipment, meaning non-character cards with the `equipment` tag, always shows its stats like a character but ranks after scored characters and support items, ordered the same way. Item rerolls break ties, then cards follow the underlying hand order. Consumable attributes and rerolls are counted per copy. When a slot is selected, matching cards go first and nonmatching cards follow the underlying hand order.
 
 Scored cards in the hand and in player slots show the game's attribute icons and current values, including zero and negative values, below the card name by default. The overlays stay visible while the event is in progress. Hovering an icon uses the game's tooltip when supported. Rearranging ranked cards pauses automatic ranking until you use the hand-sort button, start the event, or close it. Closing the event clears the overlays and restores the prior hand order.
 
@@ -12,6 +12,7 @@ Event character labels is a separate feature that shows named participants benea
 
 - The project lives in `src/SultansGameFxQol`. `FxQolPlugin` is the BepInEx entry point and starts Event Sort, whose code lives in the `EventSort` folder. Event Sort uses runtime hooks because the official Workshop docs expose content editing but list no hooks for live hand ordering or card overlays.
 - Build against the Windows x64 IL2CPP game with BepInEx `6.0.0-be.793` and its generated interop assemblies. Launch the game once with the loader on a fresh install to generate `BepInEx/interop`. The project reads dependencies from the installation, so keep game and loader binaries out of Git.
+- Game definitions are JSONC files, with comments and trailing commas, under `Sultan's Game_Data/StreamingAssets/config`, e.g. `cards.json` and `tag.json`. Some objects repeat a key as separate entries, so use a parser that keeps duplicates. Card definitions key tags by Chinese name, and `tag.json` maps each name to the runtime `code`, e.g. 装备 → `equipment`.
 
 ## Build and deploy
 

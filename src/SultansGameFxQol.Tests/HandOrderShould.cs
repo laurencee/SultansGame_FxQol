@@ -22,7 +22,7 @@ public sealed class HandOrderShould
     [Fact]
     public void RankSupportItemsByDisplayedAttributeTotalBeforeRerolls()
     {
-        var stronger = new HandOrder(MatchesSlot: true, Scored: true, Eligible: true, Score: 2, Rerolls: 1, Baseline: 1);
+        var stronger = new HandOrder(MatchesSlot: true, Scored: true, Equipment: false, Eligible: true, Score: 2, Rerolls: 1, Baseline: 1);
         var weaker = stronger with { Score = 1, Rerolls = 3, Baseline = 0 };
 
         Assert.True(HandOrder.Compare(stronger, weaker) < 0);
@@ -31,7 +31,7 @@ public sealed class HandOrderShould
     [Fact]
     public void RankEqualAttributeTotalsByRerollsThenHandOrder()
     {
-        var first = new HandOrder(MatchesSlot: true, Scored: true, Eligible: true, Score: 0, Rerolls: 3, Baseline: 1);
+        var first = new HandOrder(MatchesSlot: true, Scored: true, Equipment: false, Eligible: true, Score: 0, Rerolls: 3, Baseline: 1);
         var second = first with { Baseline = 2 };
         var third = first with { Rerolls = 1, Baseline = 0 };
 
@@ -42,7 +42,7 @@ public sealed class HandOrderShould
     [Fact]
     public void RankEligibleSupportBeforeUnscoredCardsAndIneligibleCharacters()
     {
-        var support = new HandOrder(MatchesSlot: true, Scored: true, Eligible: true, Score: 1, Rerolls: 1, Baseline: 2);
+        var support = new HandOrder(MatchesSlot: true, Scored: true, Equipment: false, Eligible: true, Score: 1, Rerolls: 1, Baseline: 2);
         var character = support with { Eligible = false, Score = 10, Rerolls = 0, Baseline = 1 };
         var unscored = new HandOrder { MatchesSlot = true };
 
@@ -51,11 +51,24 @@ public sealed class HandOrderShould
     }
 
     [Fact]
+    public void RankEquipmentByAttributeTotalAfterCharactersAndBeforeUnscoredCards()
+    {
+        var character = new HandOrder(MatchesSlot: true, Scored: true, Equipment: false, Eligible: false, Score: 0, Rerolls: 0, Baseline: 3);
+        var stronger = new HandOrder(MatchesSlot: true, Scored: true, Equipment: true, Eligible: true, Score: 5, Rerolls: 0, Baseline: 2);
+        var weaker = stronger with { Score = 1, Baseline = 1 };
+        var unscored = new HandOrder { MatchesSlot = true, Baseline = 0 };
+
+        Assert.True(HandOrder.Compare(character, stronger) < 0);
+        Assert.True(HandOrder.Compare(stronger, weaker) < 0);
+        Assert.True(HandOrder.Compare(weaker, unscored) < 0);
+    }
+
+    [Fact]
     public void PutSlotMatchesFirstAndKeepNonmatchingCardsInHandOrder()
     {
         var matching = new HandOrder { MatchesSlot = true, Baseline = 2 };
         var first = new HandOrder { Baseline = 0 };
-        var second = new HandOrder(MatchesSlot: false, Scored: true, Eligible: false, Score: 5, Rerolls: 3, Baseline: 1);
+        var second = new HandOrder(MatchesSlot: false, Scored: true, Equipment: false, Eligible: false, Score: 5, Rerolls: 3, Baseline: 1);
 
         Assert.True(HandOrder.Compare(matching, first) < 0);
         Assert.True(HandOrder.Compare(first, second) < 0);
