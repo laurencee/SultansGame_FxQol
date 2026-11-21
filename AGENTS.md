@@ -6,7 +6,7 @@ Sultan's Game Fx QoL is a BepInEx plugin. Event Sort temporarily ranks character
 
 Scored cards in the hand and in player slots show the game's attribute icons and current values, including zero and negative values, below the card name by default. The overlays stay visible while the event is in progress. Hovering an icon uses the game's tooltip when supported. Rearranging ranked cards pauses automatic ranking until you use the hand-sort button, start the event, or close it. Closing the event clears the overlays and restores the prior hand order.
 
-Event character labels is a separate feature that shows named participants beneath map event titles. The Encyclopedia map label lists Lady Becky only when the current card is Gold tier.
+Event character labels is a separate feature that shows named participants beneath the titles of map events the game shows expanded; a collapsed event gets labels once the first hover expands it. Characters labelled **Requires** are listed whether or not the player has them; **Optional** ones, including those in slots that also accept non-character cards, only when the player has them. An untimed event also shows **Requires You** when every start choice needs the player card. The Encyclopedia map label lists Lady Becky only when the current card is Gold tier.
 
 ## Project setup
 
@@ -32,5 +32,6 @@ By default, the script finds the Steam install, builds the plugin, and installs 
 
 - Attempt startup on every game build regardless of hash. Prefer supported APIs and semantic capabilities over fixed addresses or compiler-generated ordinals. Resolve and validate hooks at startup. If resolution, validation, or installation fails, roll back partial setup and disable only the affected feature. Keep the vanilla game playable.
 - For native hooks, verify the generated interop and native signatures and the resolved executable target before detouring. Preserve the original IL2CPP `MethodInfo` when forwarding the native comparator.
+- To disassemble a game method offline, take the token its interop type's static constructor passes to `GetIl2CppMethodByToken`, using interop regenerated for the current game build. In `GameAssembly.dll`, find the assembly's `Il2CppCodeGenModule` through its name string in `.rdata`. Its method-pointer table entry at row − 1 (the row is the token's low 24 bits) holds the address of generated code in the `il2cpp` section.
 - Keep event rank temporary. Preserve native slot eligibility and the player's saved hand order.
 - For placement tests, back up the active Steam profile under `%USERPROFILE%/AppData/LocalLow/DoubleCross/SultansGame/SAVEDATA/` and use an untouched event. Use **Reverse Current Event** to undo your placement and verify the card and slot returned to their prior state. Close the event and check the prior hand order. Get the player's permission before clicking **End Day**.

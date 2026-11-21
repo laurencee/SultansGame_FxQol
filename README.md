@@ -12,7 +12,7 @@ Hover over an icon for its tooltip. Rearranging cards pauses sorting. Use the ha
 
 ## Event character labels
 
-Map events show named participants beneath the title when a slot requires or optionally accepts a specific character.
+Map events show named participants beneath the title when the event requires them or a slot optionally accepts them. Required characters always appear; optional ones appear only when you have them.
 
 **You** appears first. A character's entry disappears when placed and returns when removed. Automatically placed characters and routine activities such as House of Delights are excluded.
 

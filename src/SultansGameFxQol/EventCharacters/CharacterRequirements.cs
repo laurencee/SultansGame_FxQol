@@ -18,6 +18,7 @@ internal enum Match
 internal readonly record struct CardIdentity(int Id, string Type, IdentityTag Role, string Name)
 {
     public int? LiveRarity { get; init; } = null;
+    public bool Owned { get; init; } = true;
     public bool IsPlayer => Role == IdentityTag.Player;
     public bool IsCharacter => Type == "char";
     public (IdentityTag Role, int Id) CharacterKey => (Role, Role == IdentityTag.None ? Id : 0);
@@ -88,7 +89,17 @@ internal abstract record SlotCondition
     }
 }
 
-internal readonly record struct CharacterSlot(SlotCondition Condition, bool Optional, bool Automatic, bool Occupied);
+internal readonly record struct CharacterSlot(SlotCondition Condition, bool Optional, bool Automatic, bool Occupied)
+{
+    public int Index { get; init; } = -1;
+}
+
+internal abstract record StartCondition
+{
+    public sealed record Unknown : StartCondition;
+    public sealed record OccupiedSlot(int Index, bool PlayerTag = false) : StartCondition;
+    public sealed record Group(bool Any, StartCondition[] Children) : StartCondition;
+}
 
 internal static class CharacterRequirements
 {
@@ -96,6 +107,7 @@ internal static class CharacterRequirements
 
     private const int EncyclopediaId = 5006718;
     private const int GoldRarity = 4;
+    private const string RequiresYou = "Requires You";
 
     // Stable rite IDs for repeatable services and activities in Steam build 25901963.
     private static readonly HashSet<int> RoutineEvents = new()
@@ -114,7 +126,8 @@ internal static class CharacterRequirements
         int riteId,
         ReadOnlySpan<CharacterSlot> slots,
         Dictionary<int, CardIdentity> cards,
-        HashSet<int> placed)
+        HashSet<int> placed,
+        StartCondition? startCondition = null)
     {
         var entries = new List<(bool Required, List<CardIdentity> Cards)>();
         var placedCharacters = new HashSet<(IdentityTag Role, int Id)>();
@@ -134,8 +147,7 @@ internal static class CharacterRequirements
             var ids = new HashSet<int>();
             var roles = new HashSet<IdentityTag>();
             condition.CollectIdentities(ids, roles);
-            var candidates = new List<CardIdentity>();
-            var candidateKeys = new HashSet<(IdentityTag Role, int Id)>();
+            var matches = new List<CardIdentity>();
             var otherCardsAccepted = OtherCardTypes.Any(CanUseGenericCard);
             var unresolved = false;
             foreach (var id in ids)
@@ -157,9 +169,17 @@ internal static class CharacterRequirements
                 if (riteId == EncyclopediaId && card.Id == LadyBeckyId && card.LiveRarity != GoldRarity) continue;
 
                 if (!card.IsCharacter) otherCardsAccepted = true;
-                else if (!placedCharacters.Contains(card.CharacterKey) && card.Name.Length != 0 && candidateKeys.Add(card.CharacterKey))
-                    candidates.Add(card);
+                else if (!placedCharacters.Contains(card.CharacterKey) && card.Name.Length != 0) matches.Add(card);
             }
+
+            // Required slots name every accepted character, while optional ones list only characters the player has.
+            var slotRequired = !slot.Optional && !otherCardsAccepted;
+            var candidates = new List<CardIdentity>();
+            var candidateKeys = new HashSet<(IdentityTag Role, int Id)>();
+
+            foreach (var card in matches)
+                if ((slotRequired || card.Owned) && candidateKeys.Add(card.CharacterKey))
+                    candidates.Add(card);
 
             if (candidates.Count == 0) continue;
 
@@ -169,7 +189,7 @@ internal static class CharacterRequirements
                 return player != 0 ? player : left.Id.CompareTo(right.Id);
             });
 
-            entries.Add((!slot.Optional && !otherCardsAccepted, candidates));
+            entries.Add((slotRequired, candidates));
 
             bool CanUseGenericCard(string type)
             {
@@ -181,6 +201,14 @@ internal static class CharacterRequirements
         var required = entries.Where(entry => entry.Required && entry.Cards.Count == 1).Select(entry => entry.Cards[0].CharacterKey).ToHashSet();
         var labels = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var playerKey = (IdentityTag.Player, 0);
+        if (startCondition != null && !placedCharacters.Contains(playerKey) && RequiresPlayer(startCondition, slots, cards))
+        {
+            required.Add(playerKey);
+            seen.Add(RequiresYou);
+            labels.Add(RequiresYou);
+        }
+
         foreach (var entry in entries.OrderByDescending(entry => entry.Cards[0].IsPlayer))
         {
             if (!entry.Required && entry.Cards.Count == 1 && required.Contains(entry.Cards[0].CharacterKey)) continue;
@@ -192,6 +220,34 @@ internal static class CharacterRequirements
 
         return labels.ToArray();
     }
+
+    private static bool RequiresPlayer(StartCondition condition, ReadOnlySpan<CharacterSlot> slots, Dictionary<int, CardIdentity> cards)
+    {
+        if (condition is StartCondition.OccupiedSlot occupied)
+        {
+            foreach (var slot in slots)
+                if (slot.Index == occupied.Index && !slot.Automatic) return occupied.PlayerTag || AcceptsOnlyPlayer(slot.Condition, cards);
+
+            return false;
+        }
+
+        if (condition is not StartCondition.Group group || group.Children.Length == 0) return false;
+
+        // Every alternative must require the player, but a single mandatory clause is enough in a conjunction.
+        foreach (var child in group.Children)
+            if (RequiresPlayer(child, slots, cards) != group.Any) return !group.Any;
+
+        return group.Any;
+    }
+
+    private static bool AcceptsOnlyPlayer(SlotCondition condition, Dictionary<int, CardIdentity> cards) => condition switch
+    {
+        SlotCondition.Role { Value: IdentityTag.Player } => true,
+        SlotCondition.Ids ids => ids.Values.Length != 0 && ids.Values.All(id => cards.TryGetValue(id, out var card) && card.IsPlayer),
+        SlotCondition.Group { Any: true } group => group.Children.Length != 0 && group.Children.All(child => AcceptsOnlyPlayer(child, cards)),
+        SlotCondition.Group group => group.Children.Any(child => AcceptsOnlyPlayer(child, cards)),
+        _ => false,
+    };
 
     private static bool ContainsRole(Dictionary<int, CardIdentity>.ValueCollection cards, IdentityTag role)
     {

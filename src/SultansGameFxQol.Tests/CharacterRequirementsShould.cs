@@ -78,6 +78,30 @@ public sealed class CharacterRequirementsShould
     }
 
     [Fact]
+    public void ListUnownedCharactersOnlyWhenRequired()
+    {
+        const int cook = 50;
+        const int stranger = 60;
+        var cards = new Dictionary<int, CardIdentity>(Cards)
+        {
+            [cook] = new(cook, "char", IdentityTag.None, "Cook") { Owned = false },
+            [stranger] = new(stranger, "char", IdentityTag.None, "Stranger") { Owned = false },
+        };
+        var slots = new[]
+        {
+            Manual(Ids(cook)),
+            Manual(Any(Ids(stranger), Ids(Visitor), Ids(Item))),
+            Manual(Ids(stranger, Wife), optional: true),
+            Manual(Ids(stranger), optional: true),
+        };
+        var placed = new HashSet<int>();
+
+        var labels = CharacterRequirements.Describe(AnotherRite, slots, cards, placed);
+
+        Assert.Equal(new[] { "Requires Cook", "Optional Visitor", "Optional Custom Maggie" }, labels);
+    }
+
+    [Fact]
     public void RespectConjunctionsAndNegationsAndDeduplicateTheResult()
     {
         var either = Ids(Player, Wife);
@@ -85,6 +109,49 @@ public sealed class CharacterRequirementsShould
         var onlyPlayer = new SlotCondition.Group(false, new[] { either, notWife });
 
         Assert.Equal(new[] { "Requires You" }, Describe(new[] { Manual(onlyPlayer), Manual(Ids(Player), optional: true), Manual(onlyPlayer) }));
+    }
+
+    [Theory]
+    [InlineData(false, false, "Requires You")]
+    [InlineData(true, false, "Optional You")]
+    [InlineData(false, true, "Optional You")]
+    public void RespectTheEventStartChoices(bool hasOtherCandidate, bool hasExpiry, string expected)
+    {
+        var player = new SlotCondition.Role(IdentityTag.Player);
+        SlotCondition other = hasOtherCandidate ? new SlotCondition.Types(["char"]) : player;
+        var slots = new[]
+        {
+            Manual(player, optional: true) with { Index = 1 },
+            Manual(player, optional: true) with { Index = 2 },
+            Manual(other, optional: true) with { Index = 3 },
+        };
+        var choices = new StartCondition[]
+        {
+            new StartCondition.OccupiedSlot(1),
+            new StartCondition.OccupiedSlot(2),
+            new StartCondition.OccupiedSlot(3),
+        };
+        var start = hasExpiry ? null : new StartCondition.Group(Any: true, choices);
+        var placed = new HashSet<int>();
+
+        Assert.Equal(new[] { expected }, CharacterRequirements.Describe(AnotherRite, slots, Cards, placed, start));
+    }
+
+    [Fact]
+    public void RequireThePlayerWhenAllStartBranchesTestTheirCard()
+    {
+        var slot = Manual(Ids(Player), optional: true) with { Index = 0 };
+        var generic = Manual(new SlotCondition.Types(["char"]), optional: true) with { Index = 1 };
+        var otherCondition = new StartCondition.Unknown();
+        var branch = new StartCondition.Group(Any: false, [new StartCondition.OccupiedSlot(0), otherCondition]);
+        var start = new StartCondition.Group(Any: true, [branch, new StartCondition.OccupiedSlot(1, PlayerTag: true)]);
+        var placed = new HashSet<int>();
+        var slots = new[] { slot, generic };
+
+        Assert.Equal(new[] { "Requires You" }, CharacterRequirements.Describe(AnotherRite, slots, Cards, placed, start));
+
+        placed.Add(Player);
+        Assert.Empty(CharacterRequirements.Describe(AnotherRite, slots, Cards, placed, start));
     }
 
     [Fact]

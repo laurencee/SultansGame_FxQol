@@ -21,7 +21,7 @@ internal sealed class EventCharacterLabels
     private readonly ManualLogSource log;
     private readonly Dictionary<nint, RiteRender> renders = new();
     private readonly Dictionary<nint, MapLabel> labels = new();
-    private readonly Dictionary<nint, SlotDefinition[]> definitions = new();
+    private readonly Dictionary<nint, EventDefinition> definitions = new();
     private readonly Dictionary<int, CardIdentity> identities = new();
     private readonly HashSet<int> placed = new();
     private readonly List<CharacterSlot> slots = new();
@@ -48,6 +48,7 @@ internal sealed class EventCharacterLabels
             Patch(typeof(RiteRender), nameof(RiteRender.Init), nameof(Register));
             Patch(typeof(RiteRender), nameof(RiteRender.OnDestroy), nameof(Unregister));
             Patch(typeof(RiteRender), nameof(RiteRender.UpdateRiteShow), nameof(Invalidate));
+            Patch(typeof(RiteRender), nameof(RiteRender.OnRiteShow), nameof(Invalidate));
             Patch(typeof(RiteRender), nameof(RiteRender.UpdateTitleOutLineWidth), nameof(Invalidate));
             Patch(typeof(RiteRender), nameof(RiteRender.OnLanguageChanged), nameof(Invalidate));
             Patch(typeof(Rite), nameof(Rite.NotifyPropertyChanged), nameof(Invalidate));
@@ -175,7 +176,8 @@ internal sealed class EventCharacterLabels
 
         foreach (var (pointer, render) in renders)
         {
-            if (render == null || render.rite is not { start: false, is_show: true, IsCleaned: false } rite ||
+            // Collapsed events get labels once the first hover expands them (isShowing); is_show marks events the game keeps expanded.
+            if (render == null || render.rite is not { start: false, IsCleaned: false } rite || !(rite.is_show || render.isShowing) ||
                 render.TitleBGImage == null || render.Title == null || CharacterRequirements.IsRoutine(rite.id))
             {
                 RemoveLabel(pointer);
@@ -221,11 +223,11 @@ internal sealed class EventCharacterLabels
             }
 
             parsed.Sort(static (left, right) => left.Index.CompareTo(right.Index));
-            definition = parsed.ToArray();
+            definition = new EventDefinition(parsed.ToArray(), ReadStartConditions(node));
             definitions[node.Pointer] = definition;
         }
 
-        if (definition.Length == 0) return Array.Empty<string>();
+        if (definition.Slots.Length == 0) return Array.Empty<string>();
 
         placed.Clear();
         slots.Clear();
@@ -240,11 +242,12 @@ internal sealed class EventCharacterLabels
             }
         }
 
-        foreach (var slot in definition)
+        foreach (var slot in definition.Slots)
         {
             var occupied = cards != null && slot.Index < cards.Count && cards[slot.Index] != null;
             if (!occupied) slot.Condition.CollectIdentities(referencedIds, referencedRoles);
-            slots.Add(new CharacterSlot(slot.Condition, slot.Optional, Automatic: false, occupied));
+            var characterSlot = new CharacterSlot(slot.Condition, slot.Optional, Automatic: false, occupied) { Index = slot.Index };
+            slots.Add(characterSlot);
         }
 
         foreach (var id in referencedIds)
@@ -252,12 +255,12 @@ internal sealed class EventCharacterLabels
             if (identities.ContainsKey(id)) continue;
 
             var card = Common.GetCardNode(id);
-            if (card != null) identities.Add(id, ReadIdentity(card, NativeCard.GetName(card), ReadRole(card)));
+            if (card != null) identities.Add(id, ReadIdentity(card, NativeCard.GetName(card), ReadRole(card)) with { Owned = false });
         }
 
         var activeSlots = CollectionsMarshal.AsSpan(slots);
 
-        return CharacterRequirements.Describe(rite.id, activeSlots, identities, placed);
+        return CharacterRequirements.Describe(rite.id, activeSlots, identities, placed, definition.StartCondition);
     }
 
     private void ReadCards(Rite rite)
@@ -296,6 +299,46 @@ internal sealed class EventCharacterLabels
     }
 
     private static CardIdentity ReadIdentity(CardNode node, string? name, IdentityTag role) => new(node.id, node.type, role, name ?? "");
+
+    private static StartCondition? ReadStartConditions(RiteNode node)
+    {
+        if (node.waiting_round != 0 || node.open_conditions is not { Length: > 0 } conditions) return null;
+
+        var clauses = new List<StartCondition>();
+        foreach (var condition in conditions) clauses.Add(ReadStartCondition(condition?.condition));
+
+        return new StartCondition.Group(Any: false, clauses.ToArray());
+    }
+
+    private static StartCondition ReadStartCondition(ICondition? condition)
+    {
+        if (condition == null) return new StartCondition.Unknown();
+        if (condition.TryCast<SlotExists>() is { invert: false } occupied) return new StartCondition.OccupiedSlot(occupied.index);
+
+        if (condition.TryCast<SlotHasTag>() is
+            {
+                tag: "player" or "主角",
+                filter: { filterType: OperationFilter.FilterType.Index } filter,
+                compare: { } comparison,
+            } tagged)
+        {
+            var value = tagged.Value;
+            if (!comparison.Check(0, value) && comparison.Check(1, value)) return new StartCondition.OccupiedSlot(filter.slot_index, PlayerTag: true);
+        }
+
+        if (condition.TryCast<AllCondition>() is { } all) return ReadGroup(all, any: false);
+        if (condition.TryCast<AnyCondition>() is { } any) return ReadGroup(any, any: true);
+
+        return new StartCondition.Unknown();
+
+        static StartCondition ReadGroup(ConditionContainer group, bool any)
+        {
+            var children = new List<StartCondition>();
+            foreach (var child in group.conditions) children.Add(ReadStartCondition(child));
+
+            return new StartCondition.Group(any, children.ToArray());
+        }
+    }
 
     private static SlotCondition ReadCondition(ICondition? condition)
     {
@@ -375,6 +418,7 @@ internal sealed class EventCharacterLabels
         labels.Clear();
     }
 
+    private readonly record struct EventDefinition(SlotDefinition[] Slots, StartCondition? StartCondition);
     private readonly record struct SlotDefinition(int Index, SlotCondition Condition, bool Optional);
 
     private sealed class MapLabel
