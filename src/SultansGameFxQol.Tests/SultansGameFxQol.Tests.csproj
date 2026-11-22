@@ -7,6 +7,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../SultansGameFxQol/BookStats/BookRequirements.cs" Link="BookRequirements.cs" />
     <Compile Include="../SultansGameFxQol/EventCharacters/CharacterRequirements.cs" Link="CharacterRequirements.cs" />
     <Compile Include="../SultansGameFxQol/EventSort/HandOrder.cs" Link="HandOrder.cs" />
     <Compile Include="../SultansGameFxQol/EventSort/SlotRollAttributes.cs" Link="SlotRollAttributes.cs" />

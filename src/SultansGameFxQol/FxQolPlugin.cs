@@ -4,6 +4,7 @@ using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
 using Il2CppInterop.Runtime;
+using SultansGameFxQol.BookStats;
 using SultansGameFxQol.EventCharacters;
 using SultansGameFxQol.EventSort;
 using TMPro;
@@ -22,6 +23,7 @@ public sealed class FxQolPlugin : BasePlugin
     private static FxQolPlugin? instance;
     private EventSortFeature? eventSort;
     private EventCharacterLabels? characters;
+    private BookStatsFeature? books;
     private FxQolFramePump? framePump;
     private EventSortSettings? settings;
     private GameController? game;
@@ -51,6 +53,7 @@ public sealed class FxQolPlugin : BasePlugin
 
         InitializeFeature(LoadEventSort, ReleaseEventSort, "Event Sort");
         InitializeFeature(LoadCharacterLabels, ReleaseCharacterLabels, "event character labels");
+        InitializeFeature(LoadBookStats, ReleaseBookStats, "book stats");
 
         try
         {
@@ -93,6 +96,18 @@ public sealed class FxQolPlugin : BasePlugin
         characters.Load();
     }
 
+    private void LoadBookStats()
+    {
+        var booksEnabled = Config.Bind("BookStats", "Enabled", true, "Show attribute gains and reading requirements on book cards.");
+        books = new BookStatsFeature(
+            preference: booksEnabled,
+            log: Log,
+            placement: () => eventSort?.Placement ?? OverlayPlacement.BelowName,
+            scale: () => eventSort?.Scale ?? 1f);
+
+        books.Load();
+    }
+
     private void ReleaseEventSort()
     {
         var feature = eventSort;
@@ -107,6 +122,13 @@ public sealed class FxQolPlugin : BasePlugin
         feature?.Unload();
     }
 
+    private void ReleaseBookStats()
+    {
+        var feature = books;
+        books = null;
+        feature?.Unload();
+    }
+
     public override bool Unload()
     {
         instance = null;
@@ -117,6 +139,7 @@ public sealed class FxQolPlugin : BasePlugin
 
         if (lifecycle is { } patches && TryRelease(patches.UnpatchSelf, Log, "QoL settings hooks")) lifecycle = null;
         if (settings is { } view && TryRelease(view.Destroy, Log, "QoL settings panel")) settings = null;
+        TryRelease(ReleaseBookStats, Log, "book stats");
         TryRelease(ReleaseCharacterLabels, Log, "event character labels");
         TryRelease(ReleaseEventSort, Log, "Event Sort");
 
@@ -142,6 +165,7 @@ public sealed class FxQolPlugin : BasePlugin
         }
 
         plugin.characters?.Tick();
+        plugin.books?.Tick();
     }
 
     internal static bool TryRelease(Action release, ManualLogSource log, string resource)
@@ -171,6 +195,7 @@ public sealed class FxQolPlugin : BasePlugin
         if (plugin.settings is { } view) TryRelease(view.Destroy, plugin.Log, "QoL settings panel");
         plugin.settings = null;
         if (plugin.characters is { } labels) TryRelease(labels.Reset, plugin.Log, "event character label display state");
+        if (plugin.books is { } bookStats) TryRelease(bookStats.Reset, plugin.Log, "book stats display state");
     }
 
     private void UpdateSettings()
@@ -236,7 +261,7 @@ public sealed class FxQolPlugin : BasePlugin
             var nativeControl = FindOptionalStyle(FindNativeSettingsStyle, "settings control font");
             var font = nativeControl?.Font;
             if (font == null && hand != null) font = FindSettingsText(hand.transform)?.font;
-            var titleFont = FindOptionalStyle(FindEventTitleFont, "event title font");
+            var titleFont = FindOptionalStyle(() => GameAssets.FindStyleFont(GameAssets.EventTitleStyle), "event title font");
             if (font == null) font = titleFont;
             if (canvas == null || font == null)
             {
@@ -266,14 +291,27 @@ public sealed class FxQolPlugin : BasePlugin
                 font: font,
                 titleFont: heading,
                 nativeControl: copiedControl,
-                setPlacement: value => eventSort?.ChangePlacement(value),
-                adjustScale: value => eventSort?.AdjustScale(value),
+                setPlacement: ChangePlacement,
+                adjustScale: AdjustScale,
                 setSort: value => eventSort?.SetEnabled(value, game),
-                setCharacters: value => characters?.SetEnabled(value));
+                setCharacters: value => characters?.SetEnabled(value),
+                setBooks: value => books?.SetEnabled(value));
         }
 
         settings.Open();
         RefreshSettings();
+    }
+
+    private void ChangePlacement(OverlayPlacement value)
+    {
+        eventSort?.ChangePlacement(value);
+        books?.Invalidate();
+    }
+
+    private void AdjustScale(float direction)
+    {
+        eventSort?.AdjustScale(direction);
+        books?.Invalidate();
     }
 
     private static EventSortSettings.ControlStyle CopyNativeStyle(EventSortSettings.ControlStyle style)
@@ -320,18 +358,6 @@ public sealed class FxQolPlugin : BasePlugin
         return null;
     }
 
-    private static TMP_FontAsset? FindEventTitleFont()
-    {
-        var renderType = Il2CppType.Of<RiteRender>();
-        foreach (var candidate in Object.FindObjectsOfType(renderType))
-        {
-            var title = candidate.TryCast<RiteRender>()?.Title;
-            if (title != null && title.font != null) return title.font;
-        }
-
-        return null;
-    }
-
     private static TMP_Text? FindSettingsText(Component parent)
     {
         // The generated generic overload with includeInactive fails verification in this game's interop.
@@ -343,12 +369,11 @@ public sealed class FxQolPlugin : BasePlugin
     {
         var placement = eventSort?.Placement ?? OverlayPlacement.BelowName;
         var scale = eventSort?.Scale ?? 1f;
-        var sortEnabled = eventSort?.Enabled ?? false;
-        var sortAvailable = eventSort?.Available ?? false;
-        var labelsEnabled = characters?.Enabled ?? false;
-        var labelsAvailable = characters?.Available ?? false;
+        var sort = new EventSortSettings.FeatureState(eventSort?.Enabled ?? false, eventSort?.Available ?? false);
+        var labels = new EventSortSettings.FeatureState(characters?.Enabled ?? false, characters?.Available ?? false);
+        var bookStats = new EventSortSettings.FeatureState(books?.Enabled ?? false, books?.Available ?? false);
 
-        settings!.Refresh(placement, scale, sortEnabled, sortAvailable, labelsEnabled, labelsAvailable);
+        settings!.Refresh(placement, scale, sort, labels, bookStats);
     }
 }
 

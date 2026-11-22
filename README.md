@@ -16,6 +16,10 @@ Map events show named participants beneath the title when the event requires the
 
 **You** appears first. A character's entry disappears when placed and returns when removed. Automatically placed characters and routine activities such as House of Delights are excluded.
 
+## Book stats
+
+Books in your hand, bags and event slots show the attributes they grant, using the same placement and size as Event Sort. When reading a book needs certain attribute values, such as at least 3 Wisdom, they appear beneath a red **Req** heading. Turn it on or off in the **F8** menu.
+
 ## Build and install
 
 Requires the Windows x64 Steam version of Sultan’s Game, BepInEx `6.0.0-be.793` for Unity IL2CPP, PowerShell 7, and a .NET SDK that can target `net6.0`. The plugin attempts to load on any game build. If a feature's hooks fail their compatibility checks or fail to install, that feature is disabled and the reason is logged.

@@ -1,11 +1,13 @@
 extern alias GameCommon;
 
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection.PortableExecutable;
 using System.Runtime.CompilerServices;
 using BepInEx.Configuration;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
+using SultansGameFxQol.BookStats;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -19,16 +21,12 @@ internal sealed class EventSortFeature
     private const float MinScale = 0.75f;
     private const float MaxScale = 1.35f;
     private const float ScaleStep = 0.05f;
-    private const int MaxAttributes = 8;
     private const int NoSlot = -1;
     private const string ConsumableTag = "consumable";
     private const string RerollTag = "reroll";
     private const string EquipmentTag = "equipment";
 
-    private static readonly HashSet<string> AttributeCodes = new(StringComparer.Ordinal)
-    {
-        "physique", "charm", "wisdom", "conceal", "battle", "social", "survival", "magic",
-    };
+    private static readonly int MaxAttributes = GameAssets.AttributeCodes.Length;
 
     private static EventSortFeature? instance;
 
@@ -37,12 +35,14 @@ internal sealed class EventSortFeature
     private readonly List<EventAttribute> eventAttributes = new(MaxAttributes);
     private readonly List<EventAttribute> attributes = new(MaxAttributes);
     private readonly Dictionary<nint, CardOverlay> overlays = new();
-    private readonly HashSet<nint> visibleOverlays = new();
+    private readonly HashSet<nint> usedOverlays = new();
+    private readonly List<RectTransform> waitingParents = new();
     private readonly Dictionary<nint, int> ranks = new();
     private readonly Dictionary<int, List<int>> originalGroups = new();
     private readonly List<RankedCard> cards = new();
     private readonly List<nint> inactiveOverlays = new();
     private readonly List<CardSlotController> slots = new();
+    private readonly List<OverlayStat> overlayStats = new(MaxAttributes);
 
     private ConfigEntry<bool> enabled = null!;
     private ConfigEntry<bool> diagnostics = null!;
@@ -601,6 +601,7 @@ internal sealed class EventSortFeature
     {
         if (game == null) return;
 
+        if (!dirty) dirty = CardOverlay.AnyReady(waitingParents);
         if (!dirty || panel == null)
         {
             UpdateIconTooltip();
@@ -642,7 +643,7 @@ internal sealed class EventSortFeature
         if (start != 0)
         {
             var elapsed = (Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency;
-            host.Log.LogDebug($"Event {rite.id}: {cards.Count} hand cards, {visibleOverlays.Count} overlays, {elapsed:F2} ms refresh.");
+            host.Log.LogDebug($"Event {rite.id}: {cards.Count} hand cards, {usedOverlays.Count} overlays, {elapsed:F2} ms refresh.");
         }
     }
 
@@ -656,7 +657,9 @@ internal sealed class EventSortFeature
         {
             var view = pair.Value;
             var tag = view.Tag;
-            if (view.TagNode == null || !AttributeCodes.Contains(view.TagNode.code) || view.image == null || view.image.sprite == null) continue;
+            if (view.TagNode == null || view.image == null || view.image.sprite == null) continue;
+            if (view.textValue == null || view.textValue.font == null) continue;
+            if (Array.IndexOf(GameAssets.AttributeCodes, view.TagNode.code) < 0) continue;
 
             if (eventAttributes.Exists(attribute => attribute.Tag == tag)) continue;
             eventAttributes.Add(new EventAttribute(tag, view.TagNode, view.image.sprite, view.textValue.font));
@@ -891,11 +894,11 @@ internal sealed class EventSortFeature
     {
         var hand = game!.hand;
         var views = hand.GetComponentsInChildren<CardController>();
-        var layout = hand.GetComponent<HandCardsController>();
-        var compact = layout != null && views.Length > layout.minFullCount;
+        var compact = CardOverlay.IsCompactHand(hand, views.Length);
 
         cards.Clear();
-        visibleOverlays.Clear();
+        usedOverlays.Clear();
+        waitingParents.Clear();
         var activeFilter = nativeSlotFilter != null || selectedSlot != null;
         Span<int> values = stackalloc int[MaxAttributes];
 
@@ -939,6 +942,9 @@ internal sealed class EventSortFeature
 
     private HandOrder ScoreCard(Card card, bool matches, bool activeFilter, Span<int> values)
     {
+        // Book stats shows what books give their reader, so books only follow slot matching here.
+        if (NativeCard.GetTag(card, BookStatsFeature.BookTag) > 0) return new HandOrder { MatchesSlot = matches };
+
         var character = NativeCard.IsChar(card);
         var equipment = !character && NativeCard.GetTag(card, EquipmentTag) > 0;
         if (!character && !equipment && (!matches || card.Type != "item")) return new HandOrder { MatchesSlot = matches };
@@ -1002,22 +1008,28 @@ internal sealed class EventSortFeature
     private void RefreshOverlay(CardController controller, ReadOnlySpan<int> values, bool compact)
     {
         var position = placement.Value;
-        var parent = controller.rect;
-        if (position == OverlayPlacement.AboveCard)
-        {
-            // The controller's hover bounds extend beyond the rendered card.
-            var frame = controller.cardRender?.bg;
-            if (frame != null) parent = frame.rectTransform;
-        }
+        var parent = CardOverlay.FindParent(controller, position);
 
-        if (!overlays.TryGetValue(controller.Pointer, out var overlay))
+        // The overlay goes with the card visual when the game replaces it.
+        if (!overlays.TryGetValue(controller.Pointer, out var overlay) || !overlay.IsAlive)
         {
             overlay = new CardOverlay(parent);
             overlays[controller.Pointer] = overlay;
         }
 
-        overlay.Refresh(attributes, values, position, scaleValue, compact, parent);
-        visibleOverlays.Add(controller.Pointer);
+        overlayStats.Clear();
+
+        for (var i = 0; i < attributes.Count; i++)
+        {
+            var value = values[i].ToString(CultureInfo.InvariantCulture);
+            overlayStats.Add(new OverlayStat(attributes[i].Icon, attributes[i].ValueFont, value));
+        }
+
+        var name = CardOverlay.FindCardName(controller);
+
+        // An overlay that cannot be laid out yet stays hidden until its parent is ready instead of being rebuilt.
+        usedOverlays.Add(controller.Pointer);
+        if (!overlay.Refresh(overlayStats, overlayStats.Count, position, scaleValue, compact, parent, name)) waitingParents.Add(parent);
     }
 
     private void HideUnusedOverlays()
@@ -1025,7 +1037,7 @@ internal sealed class EventSortFeature
         inactiveOverlays.Clear();
         foreach (var (pointer, overlay) in overlays)
         {
-            if (visibleOverlays.Contains(pointer)) continue;
+            if (usedOverlays.Contains(pointer)) continue;
 
             overlay.Destroy();
             inactiveOverlays.Add(pointer);
@@ -1071,7 +1083,8 @@ internal sealed class EventSortFeature
         foreach (var overlay in overlays.Values) overlay.Destroy();
 
         overlays.Clear();
-        visibleOverlays.Clear();
+        usedOverlays.Clear();
+        waitingParents.Clear();
         eventAttributes.Clear();
         attributes.Clear();
         cards.Clear();

@@ -178,7 +178,7 @@ internal sealed class EventCharacterLabels
         {
             // Collapsed events get labels once the first hover expands them (isShowing); is_show marks events the game keeps expanded.
             if (render == null || render.rite is not { start: false, IsCleaned: false } rite || !(rite.is_show || render.isShowing) ||
-                render.TitleBGImage == null || render.Title == null || CharacterRequirements.IsRoutine(rite.id))
+                render.TitleBGImage == null || render.Title == null || render.Title.font == null || CharacterRequirements.IsRoutine(rite.id))
             {
                 RemoveLabel(pointer);
                 continue;
@@ -465,7 +465,7 @@ internal sealed class EventCharacterLabels
 
         public void Refresh(TMP_Text title, RectTransform titleBacking, string[] lines)
         {
-            label.font = title.font;
+            GameAssets.SetFont(label, title.font);
             label.fontSize = title.fontSize * RelativeFontSize;
             label.text = string.Join("\n", lines);
 
