@@ -1,76 +1,98 @@
-using System.Globalization;
-
 namespace SultansGameFxQol.EventSort;
 
+/// <summary>Finds the attributes through which a card in a slot raises the event's rolls.</summary>
+/// <remarks>
+/// A slot's attributes are the union of its own stats over the rolls that name it and the party-wide stats of every roll, since a
+/// slotted card is part of the party total. A slot whose stats lower a roll, count with unequal weights or combine other than by sum
+/// has no set, so the event-wide attributes apply; one unreadable roll applies them to every slot.
+/// </remarks>
 internal sealed class SlotRollAttributes
 {
     private readonly Dictionary<int, HashSet<string>?> bySlot = new();
-    private bool hasUnscopedRoll;
+    private bool hasUnreadableRoll;
 
-    public IReadOnlySet<string>? Find(int slot) => hasUnscopedRoll ? null : bySlot.GetValueOrDefault(slot);
+    public IReadOnlySet<string>? Find(int slot)
+    {
+        if (hasUnreadableRoll) return null;
+
+        var hasParty = bySlot.TryGetValue(RollFormula.PartySlot, out var party);
+        if (!bySlot.TryGetValue(slot, out var own)) return party;
+        if (own == null || !hasParty) return own;
+        if (party == null) return null;
+
+        var attributes = new HashSet<string>(own, StringComparer.Ordinal);
+        attributes.UnionWith(party);
+
+        return attributes;
+    }
 
     public void AddRoll(IReadOnlyList<string> tokens)
     {
-        if (hasUnscopedRoll) return;
+        if (hasUnreadableRoll) return;
 
-        var roll = new Dictionary<int, HashSet<string>>();
-        if (!TryReadContributions(tokens, roll, out var canRank))
+        if (!RollFormula.TryRead(tokens, out var roll))
         {
-            hasUnscopedRoll = true;
+            hasUnreadableRoll = true;
             return;
         }
 
-        foreach (var (slot, attributes) in roll)
+        if (roll.Coefficients is not { } coefficients) return;
+
+        var slots = new Dictionary<int, Dictionary<string, double>>();
+        var partyStats = new Dictionary<string, double>(StringComparer.Ordinal);
+
+        foreach (var ((slot, tag), coefficient) in coefficients)
         {
-            if (!canRank) bySlot[slot] = null;
-            else if (!bySlot.TryGetValue(slot, out var previous)) bySlot.Add(slot, attributes);
-            else if (previous != null && !previous.SetEquals(attributes)) bySlot[slot] = null;
+            if (slot == RollFormula.PartySlot)
+            {
+                partyStats[tag] = coefficient;
+                continue;
+            }
+
+            if (!slots.TryGetValue(slot, out var stats))
+            {
+                stats = new Dictionary<string, double>(StringComparer.Ordinal);
+                slots.Add(slot, stats);
+            }
+
+            stats[tag] = coefficient;
         }
+
+        // A card in a named slot is also part of the party total.
+        foreach (var (slot, stats) in slots)
+        {
+            foreach (var (tag, coefficient) in partyStats) stats[tag] = stats.GetValueOrDefault(tag) + coefficient;
+
+            Merge(slot, stats, roll.Nonlinear);
+        }
+
+        Merge(RollFormula.PartySlot, partyStats, roll.Nonlinear);
     }
 
-    private static bool TryReadContributions(IReadOnlyList<string> tokens, Dictionary<int, HashSet<string>> roll, out bool canRank)
+    private void Merge(int slot, Dictionary<string, double> stats, bool nonlinear)
     {
-        // FuncCompare stores each stat access as '.', slot, tag code, with postfix arithmetic operators.
-        const int StatAccessLength = 3;
-        canRank = true;
-        var operandCount = 0;
-        for (var i = 0; i < tokens.Count; i++)
+        HashSet<string>? attributes = null;
+        var weight = 0d;
+        var rankable = !nonlinear;
+
+        foreach (var (tag, coefficient) in stats)
         {
-            var token = tokens[i];
-            if (token is "+" or "-" or "*" or "/" or "%")
-            {
-                canRank &= token == "+" && operandCount >= 2;
-                operandCount--;
-                continue;
-            }
+            if (coefficient == 0) continue;
 
-            if (int.TryParse(token, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _))
-            {
-                canRank = false;
-                operandCount++;
-                continue;
-            }
+            attributes ??= new HashSet<string>(StringComparer.Ordinal);
+            attributes.Add(tag);
+            if (weight == 0) weight = coefficient;
 
-            if (token != "." || tokens.Count - i < StatAccessLength) return false;
-
-            var subject = tokens[++i].AsSpan();
-            var tag = tokens[++i];
-            if (subject.Length < 2 || subject[0] != 's' || string.IsNullOrEmpty(tag)) return false;
-            if (!int.TryParse(subject[1..], NumberStyles.None, CultureInfo.InvariantCulture, out var slot) || slot < 1) return false;
-
-            var index = slot - 1;
-            if (!roll.TryGetValue(index, out var attributes))
-            {
-                attributes = new HashSet<string>(StringComparer.Ordinal);
-                roll.Add(index, attributes);
-            }
-
-            canRank &= attributes.Add(tag);
-            operandCount++;
+            // One shared positive weight orders the slot's candidates like a plain sum of these stats. Weights are integer sums
+            // scaled by the same formula constants, so equal weights compare exactly.
+            // ReSharper disable once CompareOfFloatsByEqualityOperator
+            rankable &= coefficient > 0 && coefficient == weight;
         }
 
-        canRank &= operandCount == 1;
+        if (attributes == null) return;
 
-        return roll.Count > 0;
+        if (!rankable) bySlot[slot] = null;
+        else if (!bySlot.TryGetValue(slot, out var previous)) bySlot.Add(slot, attributes);
+        else previous?.UnionWith(attributes);
     }
 }

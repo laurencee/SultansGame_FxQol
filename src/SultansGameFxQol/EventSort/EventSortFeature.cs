@@ -60,10 +60,13 @@ internal sealed class EventSortFeature
     private List<NativePosition>? filterPositions;
     private Harmony? harmony;
     private SlotRollAttributes? slotRollAttributes;
+    private string? slotRequirementAttribute;
     private int eventUid;
     private int attributeSlot = NoSlot;
     private bool dirty;
     private bool canRankHand;
+    private bool slotRequirementRead;
+    private bool showCharacterRequirement;
     private bool dragging;
     private bool paused;
     private bool pendingSlotSelection;
@@ -310,6 +313,8 @@ internal sealed class EventSortFeature
             selectedSlot = null;
             nativeSlotFilter = null;
             slotRollAttributes = null;
+            slotRequirementAttribute = null;
+            slotRequirementRead = false;
             attributeSlot = NoSlot;
         }
 
@@ -618,7 +623,10 @@ internal sealed class EventSortFeature
             return;
         }
 
-        canRankHand = !rite.start;
+        var start = diagnostics.Value ? Stopwatch.GetTimestamp() : 0;
+        ReadAttributes();
+        showCharacterRequirement = eventAttributes.Count == 0 && TryAddSlotRequirementAttribute(rite);
+        canRankHand = !rite.start && !showCharacterRequirement;
         if (!canRankHand)
         {
             selectedSlot = null;
@@ -628,8 +636,6 @@ internal sealed class EventSortFeature
             originalGroups.Clear();
         }
 
-        var start = diagnostics.Value ? Stopwatch.GetTimestamp() : 0;
-        ReadAttributes();
         SelectAttributes(canRankHand ? game.CurrentSlot : NoSlot);
         if (attributes.Count == 0)
         {
@@ -637,7 +643,8 @@ internal sealed class EventSortFeature
             return;
         }
 
-        ReadSlots();
+        if (!showCharacterRequirement) ReadSlots();
+
         RefreshCards();
         UpdateIconTooltip();
         if (start != 0)
@@ -664,6 +671,26 @@ internal sealed class EventSortFeature
             if (eventAttributes.Exists(attribute => attribute.Tag == tag)) continue;
             eventAttributes.Add(new EventAttribute(tag, view.TagNode, view.image.sprite, view.textValue.font));
         }
+    }
+
+    private bool TryAddSlotRequirementAttribute(Rite rite)
+    {
+        if (!slotRequirementRead && rite.data is { } node)
+        {
+            slotRequirementAttribute = SlotRequirementAttributeReader.Find(node);
+            slotRequirementRead = true;
+        }
+
+        if (slotRequirementAttribute is not { } code) return false;
+
+        var tagNode = Common.GetTagNode(code);
+        var icon = GameAssets.FindIcon(tagNode);
+        var font = GameAssets.FindValueFont(game!);
+        if (tagNode == null || icon == null || font == null) return false;
+
+        eventAttributes.Add(new EventAttribute(code, tagNode, icon, font));
+
+        return true;
     }
 
     private void SelectAttributes(int slot)
@@ -928,6 +955,7 @@ internal sealed class EventSortFeature
         foreach (var slot in visibleSlots)
         {
             if (slot == null || slot.Slot.is_enemy || slot.Current is not { } card) continue;
+            if (showCharacterRequirement && slot.Slot.open_adsorb) continue;
 
             var view = card.gameObject;
             if (view == null || !view.activeInHierarchy) continue;
@@ -946,11 +974,15 @@ internal sealed class EventSortFeature
         if (NativeCard.GetTag(card, BookStatsFeature.BookTag) > 0) return new HandOrder { MatchesSlot = matches };
 
         var character = NativeCard.IsChar(card);
+        if (showCharacterRequirement && !character) return new HandOrder { MatchesSlot = matches };
+
         var equipment = !character && NativeCard.GetTag(card, EquipmentTag) > 0;
         if (!character && !equipment && (!matches || card.Type != "item")) return new HandOrder { MatchesSlot = matches };
 
         values = values[..attributes.Count];
         for (var i = 0; i < values.Length; i++) values[i] = NativeCard.GetTagWithDiff(card, attributes[i].Tag, out _);
+
+        if (showCharacterRequirement) return new HandOrder { MatchesSlot = matches, Scored = true };
 
         // The game multiplies effective tag values by stack size, but a consumable contributes one copy.
         var copies = character ? 1 : card.count;
@@ -1067,10 +1099,13 @@ internal sealed class EventSortFeature
         selectedSlot = null;
         nativeSlotFilter = null;
         slotRollAttributes = null;
+        slotRequirementAttribute = null;
         attributeSlot = NoSlot;
         eventUid = 0;
         dirty = false;
         canRankHand = false;
+        slotRequirementRead = false;
+        showCharacterRequirement = false;
         dragging = false;
         paused = false;
         originalGroups.Clear();

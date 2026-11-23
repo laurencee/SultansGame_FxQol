@@ -9,7 +9,9 @@
   <ItemGroup>
     <Compile Include="../SultansGameFxQol/BookStats/BookRequirements.cs" Link="BookRequirements.cs" />
     <Compile Include="../SultansGameFxQol/EventCharacters/CharacterRequirements.cs" Link="CharacterRequirements.cs" />
+    <Compile Include="../SultansGameFxQol/EventSort/CharacterSlotAttribute.cs" Link="CharacterSlotAttribute.cs" />
     <Compile Include="../SultansGameFxQol/EventSort/HandOrder.cs" Link="HandOrder.cs" />
+    <Compile Include="../SultansGameFxQol/EventSort/RollFormula.cs" Link="RollFormula.cs" />
     <Compile Include="../SultansGameFxQol/EventSort/SlotRollAttributes.cs" Link="SlotRollAttributes.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
