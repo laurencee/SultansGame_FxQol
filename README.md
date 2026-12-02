@@ -2,7 +2,17 @@
 
 Press **F8** to open the plugin menu in game when loaded into a save (or a new game start).
 
+<details>
+<summary>Settings preview</summary>
+<img width="300" height="400" alt="settings_preview" src="https://github.com/user-attachments/assets/c4f30d22-b818-43c6-849c-1612b8edbaff" />
+</details>
+
 ## Event Sort
+
+<details>
+<summary>Event sort feature preview</summary>
+<img width="3041" height="1929" alt="event_sort_preview" src="https://github.com/user-attachments/assets/370c4725-c540-4ca2-9f69-807d9dd20eab" />
+</details>
 
 Open an event with stat checks to see the relevant stat values below the names of character cards, equipment and eligible support items such as Intelligence.
 Cards in the hand and in player slots continue to show their stats while the event is in progress.
@@ -12,11 +22,21 @@ Hover over an icon for its tooltip. Rearranging cards pauses sorting. Use the ha
 
 ## Event character labels
 
+<details>
+<summary>Event sort feature preview</summary>
+<img width="615" height="218" alt="event_character_labels_preview" src="https://github.com/user-attachments/assets/86ee72a4-9f67-4491-80eb-318c6942afb7" />
+</details>
+
 Map events show named participants beneath the title when the event requires them or a slot optionally accepts them. Required characters always appear; optional ones appear only when you have them.
 
 **You** appears first. A character's entry disappears when placed and returns when removed. Automatically placed characters and routine activities such as House of Delights are excluded.
 
 ## Book stats
+
+<details>
+<summary>Book stats feature preview</summary>
+<img width="586" height="403" alt="book_stats_preview" src="https://github.com/user-attachments/assets/fb89e564-6db7-4151-973b-f74f64cf0376" />
+</details>
 
 Books in your hand, bags and event slots show the attributes they grant, using the same placement and size as Event Sort. When reading a book needs certain attribute values, such as at least 3 Wisdom, they appear beneath a red **Req** heading. Turn it on or off in the **F8** menu.
 
