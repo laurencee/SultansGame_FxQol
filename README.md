@@ -1,53 +1,58 @@
 # Sultan's Game Fx QoL
 
-Press **F8** to open the plugin menu in game when loaded into a save (or a new game start).
+A BepInEx quality-of-life plugin for Sultan's Game that surfaces card stats, event participants, book bonuses, and slot rewards directly on the board.
+
+Press **F8** in game (once loaded into a save or new game) to toggle any feature or adjust overlay placement and size.
 
 ## Event Sort
 
 <details>
-<summary>Event sort feature preview</summary>
-<img width="3041" height="1929" alt="event_sort_preview" src="https://github.com/user-attachments/assets/370c4725-c540-4ca2-9f69-807d9dd20eab" />
+<summary>Event Sort preview</summary>
+<img width="1520" height="964" alt="event_sort_preview" src="https://github.com/user-attachments/assets/370c4725-c540-4ca2-9f69-807d9dd20eab" />
 </details>
 
-Open an event with stat checks to see the relevant stat values below the names of character cards, equipment and eligible support items such as Intelligence.
-Cards in the hand and in player slots continue to show their stats while the event is in progress.
-Select a slot to rank the cards that fit it. Eligible scored cards appear first, sorted from highest to lowest total across those stats. Equipment follows the characters and support items, sorted the same way. Equipment that cannot fill the selected slot still sorts by its stat total after the cards that fit.
-When an event lists no roll stats but its character slots share a single attribute requirement, Event Sort shows and sorts characters and equipment by that attribute, e.g. Physique in Sacred Procession.
+- Shows the stats an event checks directly on characters, equipment, and support items in your hand and in player slots.
+- Selecting a slot temporarily sorts your hand from highest to lowest total across those stats—eligible characters and support items first, followed by equipment.
+- Also highlights and sorts by a single shared attribute requirement when an event has no dice rolls (e.g. Physique in *Sacred Procession*).
+- Hover any stat icon for its tooltip. Rearranging cards in your hand pauses sorting (click the hand-sort button to resume), and closing the event restores your original hand order.
 
-Hover over an icon for its tooltip. Rearranging cards pauses sorting. Use the hand-sort button to resume, or close the event to restore the previous hand order.
-
-## Event character labels
+## Event Character Labels
 
 <details>
-<summary>Event sort feature preview</summary>
+<summary>Event Character Labels preview</summary>
 <img width="615" height="218" alt="event_character_labels_preview" src="https://github.com/user-attachments/assets/86ee72a4-9f67-4491-80eb-318c6942afb7" />
 </details>
 
-Map events show named participants beneath the title when the event requires them or a slot optionally accepts them. Required characters always appear; optional ones appear only when you have them.
+- Lists named characters beneath map event titles so you can see who is needed or eligible at a glance.
+- Always shows required characters, plus optional ones you currently have (**You** first).
+- Updates as you place or remove cards, and skips routine activities (e.g. *House of Delights*) and auto-placed characters.
 
-**You** appears first. A character's entry disappears when placed and returns when removed. Automatically placed characters and routine activities such as House of Delights are excluded.
-
-## Book stats
+## Book Stats
 
 <details>
-<summary>Book stats feature preview</summary>
+<summary>Book Stats preview</summary>
 <img width="586" height="403" alt="book_stats_preview" src="https://github.com/user-attachments/assets/fb89e564-6db7-4151-973b-f74f64cf0376" />
 </details>
 
-Books in your hand, bags and event slots show the attributes they grant, using the same placement and size as Event Sort. When reading a book needs certain attribute values, such as at least 3 Wisdom, they appear beneath a red **Req** heading. Turn it on or off in the **F8** menu.
+- Displays the stat gains of books right on the card across your hand, bags, and event slots.
+- Shows any reading stat requirements (e.g. at least 3 Wisdom) beneath a red **Req** label.
 
 ## Slot Reward Preview
 
-Event slots show the personal gains a character can receive from activities such as training, reading and sharing a meal. This includes advertised bonuses from equipment, such as the Rod of Life's Charisma and Physique. The preview starts on the empty slot and updates when you place or remove cards. An icon by itself means the amount depends on the setup. Hover over the icon for the game's tooltip.
-
-Slot Reward Preview starts enabled and has its own toggle in the **F8** menu. It shares placement and size settings with Event Sort and Book Stats. The default placement centers rewards in the slot. Equipment-slot gains use the game's empty-slot icon, including the mount icon for Animal Handling. For food used in **Methinks**, the preview appears on the participant slots of the meal event it opens.
+- Previews the personal stat and equipment-slot gains a character can earn from activities like training, reading, and meals—including bonuses from equipment the event equips on them (e.g. Rod of Life) and meals opened through **Methinks**.
+- Appears on empty slots and updates live as you place or remove cards.
+- Hover any icon for its tooltip; an icon with no number means the amount depends on your setup.
 
 ## Build and install
 
-Requires the Windows x64 Steam version of Sultan’s Game, BepInEx `6.0.0-be.793` for Unity IL2CPP, PowerShell 7, and a .NET SDK that can target `net6.0`. The plugin attempts to load on any game build. If a feature's hooks fail their compatibility checks or fail to install, that feature is disabled and the reason is logged.
+**Requirements:** Windows x64 Steam version of Sultan's Game, [BepInEx `6.0.0-be.793` (Unity IL2CPP)](https://builds.bepinex.dev/projects/bepinex_be), [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows), and a [.NET SDK](https://dotnet.microsoft.com/download) targeting `net6.0`.
 
-1. Extract BepInEx into the game directory. Launch the game once to generate `BepInEx/interop`, then exit. [BepInEx IL2CPP installation guide](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)
-2. With the game closed, run [build.ps1](build.ps1) from the repository root in PowerShell 7.
-   The script finds the game in your Steam libraries, builds the Release DLL, and installs it in `BepInEx/plugins/`. It removes the old `SultansGameEventSort.dll` if present. Existing settings carry over. Use `-BuildOnly` to skip installation or `-GameDirectory` to point to a custom install.
+1. **Install BepInEx:** Extract BepInEx into the game folder, launch the game once to generate `BepInEx/interop`, then close it ([installation guide](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)).
+2. **Build and install the plugin:** With the game closed, run [build.ps1](build.ps1) in PowerShell 7 from the repository root:
+   ```powershell
+   .\build.ps1
+   ```
+   This locates your Steam install, builds the Release DLL, installs it to `BepInEx/plugins/`, removes any legacy `SultansGameEventSort.dll`, and keeps existing settings. Use `-BuildOnly` to skip installation or `-GameDirectory "<path>"` for a custom game folder.
+3. **Verify:** Launch the game and open an event with stat checks, or check `BepInEx/LogOutput.log` for `Event Sort hooks active`.
 
-3. Launch the game and open an event with attribute checks. You can also check `BepInEx/LogOutput.log` for `Event Sort hooks active` to confirm the plugin loaded.
+The plugin attempts to load on any game build; if a feature's hooks fail compatibility checks or fail to install, only that feature is disabled and the reason is logged.
