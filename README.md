@@ -64,7 +64,8 @@ BepInEx bleeding-edge build required because Sultan's Game uses Unity IL2CPP, wh
    ```powershell
    .\build.ps1
    ```
-   This locates your Steam install, builds the Release DLL, installs it to `BepInEx/plugins/`, removes any legacy `SultansGameEventSort.dll`, and keeps existing settings. Use `-BuildOnly` to skip installation or `-GameDirectory "<path>"` for a custom game folder.
+   This locates your Steam install, builds the Release DLL, installs it to `BepInEx/plugins/`, and keeps existing settings. \
+   Use `-BuildOnly` to skip installation or `-GameDirectory "<path>"` for a custom game folder.
 3. **Verify:** Launch the game and open an event with stat checks, or check `BepInEx/LogOutput.log` for `Event Sort hooks active`.
 
 The plugin attempts to load on any game build; if a feature's hooks fail compatibility checks or fail to install, only that feature is disabled and the reason is logged.
