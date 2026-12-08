@@ -18,22 +18,26 @@ internal readonly record struct HandOrder(
         {
             result = right.Scored.CompareTo(left.Scored);
             if (result != 0) return result;
+            if (!left.Scored) return left.Baseline.CompareTo(right.Baseline);
 
-            if (left.Scored)
-            {
-                result = left.Equipment.CompareTo(right.Equipment);
-                if (result != 0) return result;
+            result = left.Equipment.CompareTo(right.Equipment);
+            if (result != 0) return result;
 
-                result = right.Eligible.CompareTo(left.Eligible);
-                if (result != 0) return result;
-
-                result = right.Score.CompareTo(left.Score);
-                if (result != 0) return result;
-
-                result = right.Rerolls.CompareTo(left.Rerolls);
-                if (result != 0) return result;
-            }
+            result = right.Eligible.CompareTo(left.Eligible);
+            if (result != 0) return result;
         }
+        else
+        {
+            result = right.Equipment.CompareTo(left.Equipment);
+            if (result != 0) return result;
+            if (!left.Equipment) return left.Baseline.CompareTo(right.Baseline);
+        }
+
+        result = right.Score.CompareTo(left.Score);
+        if (result != 0) return result;
+
+        result = right.Rerolls.CompareTo(left.Rerolls);
+        if (result != 0) return result;
 
         return left.Baseline.CompareTo(right.Baseline);
     }

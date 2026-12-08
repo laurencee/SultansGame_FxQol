@@ -60,7 +60,7 @@ internal sealed class EventSortFeature
     private bool dirty;
     private bool canRankHand;
     private bool slotRequirementRead;
-    private bool showCharacterRequirement;
+    private bool usesSlotRequirement;
     private bool dragging;
     private bool paused;
     private bool pendingSlotSelection;
@@ -237,6 +237,10 @@ internal sealed class EventSortFeature
         Patch(typeof(RitePanelTitleController), nameof(RitePanelTitleController.UpdateTagTipsValue), nameof(MarkDirty));
         Patch(typeof(CardController), nameof(CardController.OnBeginDrag), nameof(OnBeginDrag));
         Patch(typeof(CardController), nameof(CardController.OnEndDrag), nameof(OnEndDrag));
+
+        // Unequipping into the open backpack bypasses the regular hand refresh.
+        Patch(typeof(CardController), nameof(CardController.RemoveFromSlot), nameof(MarkDirty));
+
         Patch(typeof(CardController), nameof(CardController.OnPointerEnter), nameof(OnPointerEnterCard));
         Patch(typeof(CardController), nameof(CardController.OnPointerExit), nameof(OnPointerExitCard));
         Patch(typeof(CardHandler), nameof(CardHandler.SwitchCardBagPos), nameof(OnManualOrder), prefix: true);
@@ -612,8 +616,8 @@ internal sealed class EventSortFeature
 
         var start = diagnostics.Value ? Stopwatch.GetTimestamp() : 0;
         ReadAttributes();
-        showCharacterRequirement = eventAttributes.Count == 0 && TryAddSlotRequirementAttribute(rite);
-        canRankHand = !rite.start && !showCharacterRequirement;
+        usesSlotRequirement = eventAttributes.Count == 0 && TryAddSlotRequirementAttribute(rite);
+        canRankHand = !rite.start;
         if (!canRankHand)
         {
             selectedSlot = null;
@@ -630,8 +634,7 @@ internal sealed class EventSortFeature
             return;
         }
 
-        if (!showCharacterRequirement) ReadSlots();
-
+        ReadSlots();
         RefreshCards();
         UpdateIconTooltip();
         if (start != 0)
@@ -678,7 +681,7 @@ internal sealed class EventSortFeature
     private void SelectAttributes(int slot)
     {
         attributes.Clear();
-        if (slot >= 0 && eventAttributes.Count > 0)
+        if (slot >= 0 && eventAttributes.Count > 0 && !usesSlotRequirement)
         {
             slotRollAttributes ??= ReadSlotRollAttributes();
             if (slotRollAttributes.Find(slot) is { } tags)
@@ -837,7 +840,7 @@ internal sealed class EventSortFeature
         foreach (var slot in visibleSlots)
         {
             if (slot == null || slot.Slot.is_enemy || slot.Current is not { } card) continue;
-            if (showCharacterRequirement && slot.Slot.open_adsorb) continue;
+            if (usesSlotRequirement && slot.Slot.open_adsorb) continue;
 
             var view = card.gameObject;
             if (view == null || !view.activeInHierarchy) continue;
@@ -856,20 +859,16 @@ internal sealed class EventSortFeature
         if (NativeCard.GetTag(card, BookStatsFeature.BookTag) > 0) return new HandOrder { MatchesSlot = matches };
 
         var character = NativeCard.IsChar(card);
-        if (showCharacterRequirement && !character) return new HandOrder { MatchesSlot = matches };
-
         var equipment = !character && NativeCard.GetTag(card, EquipmentTag) > 0;
-        if (!character && !equipment && (!matches || card.Type != "item")) return new HandOrder { MatchesSlot = matches };
+        if (!character && !equipment && (usesSlotRequirement || !matches || card.Type != "item")) return new HandOrder { MatchesSlot = matches };
 
         values = values[..attributes.Count];
         for (var i = 0; i < values.Length; i++) values[i] = NativeCard.GetTagWithDiff(card, attributes[i].Tag, out _);
 
-        if (showCharacterRequirement) return new HandOrder { MatchesSlot = matches, Scored = true };
-
         // The game multiplies effective tag values by stack size, but a consumable contributes one copy.
         var copies = character ? 1 : card.count;
         if (copies <= 1 || NativeCard.GetTag(card, ConsumableTag) <= 0) copies = 1;
-        var rerolls = character ? 0 : NativeCard.GetTagWithDiff(card, RerollTag, out _);
+        var rerolls = character || usesSlotRequirement ? 0 : NativeCard.GetTagWithDiff(card, RerollTag, out _);
         var contribution = RollContribution.Normalize(values, rerolls, copies);
 
         var contributes = character || contribution.HasAttributes || contribution.Rerolls > 0;
@@ -974,7 +973,7 @@ internal sealed class EventSortFeature
         dirty = false;
         canRankHand = false;
         slotRequirementRead = false;
-        showCharacterRequirement = false;
+        usesSlotRequirement = false;
         dragging = false;
         paused = false;
         originalGroups.Clear();

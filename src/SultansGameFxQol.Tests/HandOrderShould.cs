@@ -64,6 +64,21 @@ public sealed class HandOrderShould
     }
 
     [Fact]
+    public void RankReturnedEquipmentByAttributeTotalWhenTheSlotRejectsEquipment()
+    {
+        var returned = new HandOrder(MatchesSlot: false, Scored: true, Equipment: true, Eligible: false, Score: 1, Rerolls: 0, Baseline: 4);
+        var stronger = returned with { Score = 2, Baseline = 1 };
+        var weaker = returned with { Score = 0, Baseline = 2 };
+        var matching = new HandOrder { MatchesSlot = true, Baseline = 3 };
+        var unrelated = new HandOrder { Baseline = 0 };
+
+        Assert.True(HandOrder.Compare(matching, stronger) < 0);
+        Assert.True(HandOrder.Compare(stronger, returned) < 0);
+        Assert.True(HandOrder.Compare(returned, weaker) < 0);
+        Assert.True(HandOrder.Compare(weaker, unrelated) < 0);
+    }
+
+    [Fact]
     public void PutSlotMatchesFirstAndKeepNonmatchingCardsInHandOrder()
     {
         var matching = new HandOrder { MatchesSlot = true, Baseline = 2 };
