@@ -26,8 +26,7 @@ internal sealed class BookStatsFeature
 
     private readonly ConfigEntry<bool> preference;
     private readonly ManualLogSource log;
-    private readonly Func<OverlayPlacement> placement;
-    private readonly Func<float> scale;
+    private readonly OverlayPresets presets;
     private readonly Dictionary<nint, TrackedBook> books = new();
     private readonly HashSet<string> missingIcons = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> attributeNames = new(StringComparer.Ordinal);
@@ -44,16 +43,11 @@ internal sealed class BookStatsFeature
     private bool dirty;
     private bool failed;
 
-    public BookStatsFeature(
-        ConfigEntry<bool> preference,
-        ManualLogSource log,
-        Func<OverlayPlacement> placement,
-        Func<float> scale)
+    public BookStatsFeature(ConfigEntry<bool> preference, ManualLogSource log, OverlayPresets presets)
     {
         this.preference = preference;
         this.log = log;
-        this.placement = placement;
-        this.scale = scale;
+        this.presets = presets;
     }
 
     public bool Enabled => preference.Value;
@@ -130,7 +124,7 @@ internal sealed class BookStatsFeature
 
         try
         {
-            if (!dirty) dirty = CardOverlay.AnyReady(waiting);
+            if (!dirty) dirty = StatOverlay.AnyReady(waiting);
             if (dirty) Refresh();
         }
         catch (Exception ex)
@@ -225,8 +219,6 @@ internal sealed class BookStatsFeature
         removed.Clear();
         waiting.Clear();
 
-        var position = placement();
-        var size = scale();
         var headingFont = FindHeadingFont();
         var withRequirements = headingFont != null;
 
@@ -241,8 +233,9 @@ internal sealed class BookStatsFeature
             }
 
             // Books in hidden views, such as a closed bag, wait until they are shown.
-            var parent = CardOverlay.FindParent(controller, position);
-            if (!CardOverlay.IsReady(parent))
+            var preset = presets.ForCard(controller);
+            var parent = preset.Parent;
+            if (!StatOverlay.IsReady(parent))
             {
                 book.Overlay?.SetVisible(false);
                 waiting.Add(parent);
@@ -261,10 +254,8 @@ internal sealed class BookStatsFeature
             // The overlay goes with the card visual when the game replaces it.
             if (book.Overlay is { IsAlive: false }) book.Overlay = null;
 
-            book.Overlay ??= new CardOverlay(parent, OverlayName);
-            var name = CardOverlay.FindCardName(controller);
-            var compact = IsCompact(controller);
-            book.Overlay.Refresh(stats, gains, position, size, compact, parent, name, headingFont);
+            book.Overlay ??= new StatOverlay(parent, OverlayName);
+            book.Overlay.Refresh(stats, gains, preset with { Compact = IsCompact(controller) }, headingFont);
         }
 
         foreach (var pointer in removed) books.Remove(pointer);
@@ -283,13 +274,13 @@ internal sealed class BookStatsFeature
         // The game multiplies tag values by the stack size, but one copy is read at a time.
         var eventGains = reading?.Gains;
         var copies = Math.Max(card.count, 1);
-        var codes = GameAssets.AttributeCodes;
+        var codes = CharacterAttributes.Codes;
 
         for (var i = 0; i < codes.Length; i++)
         {
             var code = codes[i];
             var value = eventGains?[i] ?? NativeCard.GetTag(card, code) / copies;
-            if (value != 0 && FindIcon(code) is { } icon) stats.Add(new OverlayStat(icon, font, value.ToString(CultureInfo.InvariantCulture)));
+            if (value != 0 && FindAttribute(code, font) is { } attribute) stats.Add(attribute.WithValue(value.ToString(CultureInfo.InvariantCulture)));
         }
 
         var gains = stats.Count;
@@ -298,24 +289,24 @@ internal sealed class BookStatsFeature
         foreach (var requirement in needed)
         {
             // Requirements show as one set or not at all.
-            if (FindIcon(requirement.Attribute) is not { } icon)
+            if (FindAttribute(requirement.Attribute, font) is not { } attribute)
             {
                 stats.RemoveRange(gains, stats.Count - gains);
                 break;
             }
 
-            stats.Add(new OverlayStat(icon, font, requirement.FormatValue()));
+            stats.Add(attribute.WithValue(requirement.FormatValue()));
         }
 
         return gains;
     }
 
-    private Sprite? FindIcon(string code)
+    private OverlayAttribute? FindAttribute(string code, TMP_FontAsset font)
     {
-        var icon = GameAssets.FindIcon(Common.GetTagNode(code));
-        if (icon == null && missingIcons.Add(code)) log.LogWarning($"Book stats cannot show the {code} attribute because its icon is unavailable.");
+        var attribute = OverlayPresets.FindAttribute(code, font);
+        if (attribute == null && missingIcons.Add(code)) log.LogWarning($"Book stats cannot show the {code} attribute because its icon is unavailable.");
 
-        return icon;
+        return attribute;
     }
 
     private TMP_FontAsset? FindValueFont(GameController? game)
@@ -343,7 +334,7 @@ internal sealed class BookStatsFeature
         if (hand == null || !controller.transform.IsChildOf(hand)) return false;
         if (compactHands.TryGetValue(hand.Pointer, out var compact)) return compact;
 
-        compact = CardOverlay.IsCompactHand(hand, hand.GetComponentsInChildren<CardController>().Length);
+        compact = StatOverlay.IsCompactHand(hand, hand.GetComponentsInChildren<CardController>().Length);
         compactHands[hand.Pointer] = compact;
 
         return compact;
@@ -362,7 +353,7 @@ internal sealed class BookStatsFeature
 
         var start = Stopwatch.GetTimestamp();
 
-        foreach (var code in GameAssets.AttributeCodes)
+        foreach (var code in CharacterAttributes.Codes)
         {
             var name = Common.GetTagNode(code)?.name;
             if (!string.IsNullOrEmpty(name)) attributeNames[name] = code;
@@ -414,7 +405,7 @@ internal sealed class BookStatsFeature
 
         // Operations address slots from zero, while slot keys count from s1.
         var slot = number - 1;
-        var gains = new int[GameAssets.AttributeCodes.Length];
+        var gains = new int[CharacterAttributes.Codes.Length];
         var main = FindUnconditional(rite.settlement);
         if (main == null || !AddGains(main.result, slot, gains)) return null;
 
@@ -481,7 +472,7 @@ internal sealed class BookStatsFeature
             var modify = operation?.TryCast<ModifyTag>();
             if (modify == null) continue;
 
-            var attribute = Array.IndexOf(GameAssets.AttributeCodes, FindAttributeCode(modify.tagConfig?.code, modify.tagCode));
+            var attribute = Array.IndexOf(CharacterAttributes.Codes, FindAttributeCode(modify.tagConfig?.code, modify.tagCode));
             if (attribute < 0) continue;
 
             // Only a change addressed to one slot alone shows whether the reader gets it; other selectors can include or exclude the reader.
@@ -508,7 +499,7 @@ internal sealed class BookStatsFeature
 
     private string? FindAttributeCode(string? code, string? key)
     {
-        var codes = GameAssets.AttributeCodes;
+        var codes = CharacterAttributes.Codes;
         if (code is not null && Array.IndexOf(codes, code) >= 0) return code;
 
         key ??= "";
@@ -584,6 +575,8 @@ internal sealed class BookStatsFeature
         return new BookCondition.Attribute(new AttributeRequirement(code, found.Kind, found.Value));
     }
 
+    public StatOverlay? FindOverlay(CardController card) => books.GetValueOrDefault(card.Pointer)?.Overlay;
+
     private void ClearOverlays()
     {
         foreach (var book in books.Values)
@@ -595,7 +588,7 @@ internal sealed class BookStatsFeature
 
     private sealed class TrackedBook
     {
-        public TrackedBook(CardController controller, nint cardPointer, CardOverlay? overlay)
+        public TrackedBook(CardController controller, nint cardPointer, StatOverlay? overlay)
         {
             Controller = controller;
             CardPointer = cardPointer;
@@ -604,6 +597,6 @@ internal sealed class BookStatsFeature
 
         public CardController Controller { get; }
         public nint CardPointer { get; }
-        public CardOverlay? Overlay { get; set; }
+        public StatOverlay? Overlay { get; set; }
     }
 }

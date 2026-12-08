@@ -11,6 +11,7 @@
     <Reference Include="$(LoaderDirectory)/BepInEx.Core.dll;$(LoaderDirectory)/BepInEx.Unity.IL2CPP.dll;$(LoaderDirectory)/0Harmony.dll;$(LoaderDirectory)/Il2CppInterop.Runtime.dll;$(LoaderDirectory)/MonoMod.RuntimeDetour.dll" Private="false" />
     <Reference Include="$(InteropDirectory)/Game.dll;$(InteropDirectory)/Core.dll;$(InteropDirectory)/Base.dll;$(InteropDirectory)/Il2Cppmscorlib.dll;$(InteropDirectory)/Unity.TextMeshPro.dll;$(InteropDirectory)/Unity.InputSystem.dll;$(InteropDirectory)/UnityEngine.CoreModule.dll;$(InteropDirectory)/UnityEngine.UI.dll;$(InteropDirectory)/UnityEngine.UIModule.dll;$(InteropDirectory)/UnityEngine.InputLegacyModule.dll" Private="false" />
     <Reference Include="$(InteropDirectory)/Common.dll" Aliases="global,GameCommon" Private="false" />
+    <Reference Include="$(InteropDirectory)/SerializableDictionary.dll" Private="false" />
     <Reference Include="$(InteropDirectory)/Il2CppSystem.Core.dll" Private="false" />
   </ItemGroup>
   <Target Name="RequireGameDirectory" BeforeTargets="ResolveAssemblyReferences" Condition="'$(GameDirectory)' == ''">

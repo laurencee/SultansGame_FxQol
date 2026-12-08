@@ -1,3 +1,4 @@
+using Il2CppInterop.Runtime;
 using TMPro;
 using UnityEngine;
 
@@ -16,8 +17,23 @@ internal static class GameAssets
     /// <summary>The text style of map event titles, which the event character labels match.</summary>
     public const string EventTitleStyle = "@RITE_TITLE";
 
-    /// <summary>The attribute tag codes, in the order of their tag ids.</summary>
-    public static readonly string[] AttributeCodes = { "physique", "charm", "wisdom", "conceal", "battle", "social", "survival", "magic" };
+    private static CardEquipSlotController? equipmentSlot;
+
+    public static Sprite? FindEquipmentSlotIcon(string code)
+    {
+        if (equipmentSlot == null)
+        {
+            // The desktop game ships this prefab in its Resources archive.
+            // ReSharper disable once Unity.UnknownResource
+            var prefab = Resources.Load("prefab/cardequipslot", Il2CppType.Of<GameObject>())?.TryCast<GameObject>();
+            equipmentSlot = prefab?.GetComponent<CardEquipSlotController>();
+        }
+
+        const int emptySlot = 0;
+        var types = equipmentSlot?.Types;
+
+        return types != null && types.TryGetValue(code, out var states) && states is { Length: > emptySlot } ? states[emptySlot] : null;
+    }
 
     public static Sprite? FindIcon(TagNode? tag)
     {

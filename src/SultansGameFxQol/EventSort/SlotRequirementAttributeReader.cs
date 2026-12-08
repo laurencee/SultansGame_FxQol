@@ -27,7 +27,7 @@ internal static class SlotRequirementAttributeReader
         if (condition.TryCast<HasTag>() is { } tag)
         {
             var code = tag.TagNode?.code ?? tag.tagCode;
-            if (Array.IndexOf(GameAssets.AttributeCodes, code) < 0) return true;
+            if (Array.IndexOf(CharacterAttributes.Codes, code) < 0) return true;
 
             var comparison = tag.compare;
             if (comparison == null || comparison.Invert) return false;

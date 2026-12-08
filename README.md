@@ -2,11 +2,6 @@
 
 Press **F8** to open the plugin menu in game when loaded into a save (or a new game start).
 
-<details>
-<summary>Settings preview</summary>
-<img width="300" height="400" alt="settings_preview" src="https://github.com/user-attachments/assets/c4f30d22-b818-43c6-849c-1612b8edbaff" />
-</details>
-
 ## Event Sort
 
 <details>
@@ -39,6 +34,12 @@ Map events show named participants beneath the title when the event requires the
 </details>
 
 Books in your hand, bags and event slots show the attributes they grant, using the same placement and size as Event Sort. When reading a book needs certain attribute values, such as at least 3 Wisdom, they appear beneath a red **Req** heading. Turn it on or off in the **F8** menu.
+
+## Slot Reward Preview
+
+Event slots show the personal gains a character can receive from activities such as training, reading and sharing a meal. This includes advertised bonuses from equipment, such as the Rod of Life's Charisma and Physique. The preview starts on the empty slot and updates when you place or remove cards. An icon by itself means the amount depends on the setup. Hover over the icon for the game's tooltip.
+
+Slot Reward Preview starts enabled and has its own toggle in the **F8** menu. It shares placement and size settings with Event Sort and Book Stats. The default placement centers rewards in the slot. Equipment-slot gains use the game's empty-slot icon, including the mount icon for Animal Handling. For food used in **Methinks**, the preview appears on the participant slots of the meal event it opens.
 
 ## Build and install
 

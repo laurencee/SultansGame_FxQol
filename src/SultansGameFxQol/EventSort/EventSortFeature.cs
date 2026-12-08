@@ -18,23 +18,21 @@ namespace SultansGameFxQol.EventSort;
 internal sealed class EventSortFeature
 {
     private const string PatchId = "local.sultansgame.fxqol.eventsort";
-    private const float MinScale = 0.75f;
-    private const float MaxScale = 1.35f;
-    private const float ScaleStep = 0.05f;
     private const int NoSlot = -1;
     private const string ConsumableTag = "consumable";
     private const string RerollTag = "reroll";
     private const string EquipmentTag = "equipment";
 
-    private static readonly int MaxAttributes = GameAssets.AttributeCodes.Length;
+    private static readonly int MaxAttributes = CharacterAttributes.Codes.Length;
 
     private static EventSortFeature? instance;
 
     private readonly BasePlugin host;
+    private readonly AttributeTooltip tooltip;
     private readonly List<NativeHandComparison> comparisons = new();
-    private readonly List<EventAttribute> eventAttributes = new(MaxAttributes);
-    private readonly List<EventAttribute> attributes = new(MaxAttributes);
-    private readonly Dictionary<nint, CardOverlay> overlays = new();
+    private readonly List<OverlayAttribute> eventAttributes = new(MaxAttributes);
+    private readonly List<OverlayAttribute> attributes = new(MaxAttributes);
+    private readonly Dictionary<nint, StatOverlay> overlays = new();
     private readonly HashSet<nint> usedOverlays = new();
     private readonly List<RectTransform> waitingParents = new();
     private readonly Dictionary<nint, int> ranks = new();
@@ -46,15 +44,11 @@ internal sealed class EventSortFeature
 
     private ConfigEntry<bool> enabled = null!;
     private ConfigEntry<bool> diagnostics = null!;
-    private ConfigEntry<OverlayPlacement> placement = null!;
-    private ConfigEntry<float> scale = null!;
+    private readonly OverlayPresets presets;
     private GameController? game;
     private RitePanelShowController? panel;
     private CardSlotController? selectedSlot;
     private CardController? hoveredCard;
-    private CardTagController? tooltipTag;
-    private RitePanelTitleController? tooltipTitle;
-    private SlotTipsController? iconTooltip;
     private Camera? hoverCamera;
     private Il2CppSystem.Func<Card, bool>? nativeSlotFilter;
     private List<NativePosition>? filterPositions;
@@ -72,19 +66,17 @@ internal sealed class EventSortFeature
     private bool pendingSlotSelection;
     private Exception? hookFailure;
     private bool failed;
-    private bool tooltipUnavailable;
-    private float scaleValue;
 
-    public EventSortFeature(BasePlugin host)
+    public EventSortFeature(BasePlugin host, AttributeTooltip tooltip, OverlayPresets presets)
     {
         this.host = host;
+        this.presets = presets;
+        this.tooltip = tooltip;
     }
 
     public bool Enabled => enabled.Value;
     public bool Available => harmony != null && !failed && hookFailure is null;
     public bool SettingsOpen { private get; set; }
-    public OverlayPlacement Placement => placement.Value;
-    public float Scale => scaleValue;
 
     public void Load()
     {
@@ -95,11 +87,6 @@ internal sealed class EventSortFeature
             "LogRefreshTime",
             false,
             "Log the elapsed time of event hand refreshes at Debug level. Enable Debug in the BepInEx.cfg LogLevels settings to see it.");
-        placement = config.Bind("Display", "Placement", OverlayPlacement.BelowName, "Position of the attributes on hand and slotted cards.");
-        var range = new AcceptableValueRange<float>(MinScale, MaxScale);
-        var description = new ConfigDescription("Relative size of the card attribute display.", range);
-        scale = config.Bind("Display", "Scale", 1f, description);
-        scaleValue = scale.Value;
         try
         {
             using var process = Process.GetCurrentProcess();
@@ -606,7 +593,7 @@ internal sealed class EventSortFeature
     {
         if (game == null) return;
 
-        if (!dirty) dirty = CardOverlay.AnyReady(waitingParents);
+        if (!dirty) dirty = StatOverlay.AnyReady(waitingParents);
         if (!dirty || panel == null)
         {
             UpdateIconTooltip();
@@ -662,14 +649,11 @@ internal sealed class EventSortFeature
 
         foreach (var pair in displayed)
         {
-            var view = pair.Value;
-            var tag = view.Tag;
-            if (view.TagNode == null || view.image == null || view.image.sprite == null) continue;
-            if (view.textValue == null || view.textValue.font == null) continue;
-            if (Array.IndexOf(GameAssets.AttributeCodes, view.TagNode.code) < 0) continue;
+            if (pair.Value == null || OverlayPresets.FromTagView(pair.Value) is not { } attribute) continue;
+            if (Array.IndexOf(CharacterAttributes.Codes, attribute.TagNode.code) < 0) continue;
+            if (eventAttributes.Exists(existing => existing.Tag == attribute.Tag)) continue;
 
-            if (eventAttributes.Exists(attribute => attribute.Tag == tag)) continue;
-            eventAttributes.Add(new EventAttribute(tag, view.TagNode, view.image.sprite, view.textValue.font));
+            eventAttributes.Add(attribute);
         }
     }
 
@@ -683,12 +667,10 @@ internal sealed class EventSortFeature
 
         if (slotRequirementAttribute is not { } code) return false;
 
-        var tagNode = Common.GetTagNode(code);
-        var icon = GameAssets.FindIcon(tagNode);
         var font = GameAssets.FindValueFont(game!);
-        if (tagNode == null || icon == null || font == null) return false;
+        if (font == null || OverlayPresets.FindAttribute(code, font) is not { } attribute) return false;
 
-        eventAttributes.Add(new EventAttribute(code, tagNode, icon, font));
+        eventAttributes.Add(attribute);
 
         return true;
     }
@@ -768,8 +750,8 @@ internal sealed class EventSortFeature
 
     private void UpdateIconTooltip()
     {
-        if (tooltipUnavailable || panel == null || dragging || overlays.Count == 0 || SettingsOpen
-            || hoveredCard == null && placement.Value != OverlayPlacement.AboveCard)
+        if (panel == null || dragging || overlays.Count == 0 || SettingsOpen
+            || hoveredCard == null && presets.Placement != OverlayPlacement.AboveCard)
         {
             ClearIconTooltip();
             return;
@@ -787,7 +769,7 @@ internal sealed class EventSortFeature
         if (hoveredCard != null && overlays.TryGetValue(hoveredCard.Pointer, out var overlay))
             target = overlay.FindHoveredTag(pointer, hoverCamera, attributes);
 
-        if (target == null && placement.Value == OverlayPlacement.AboveCard)
+        if (target == null && presets.Placement == OverlayPlacement.AboveCard)
         {
             foreach (var entry in overlays.Values)
             {
@@ -796,112 +778,12 @@ internal sealed class EventSortFeature
             }
         }
 
-        if (target == tooltipTag) return;
-
-        ClearIconTooltip();
-        if (target == null) return;
-
-        tooltipTitle = panel.RiteTitle;
-        tooltipTag = target;
-        ShowIconTooltip(tooltipTitle, target);
+        if (target != null) tooltip.Request(owner: this, title: panel.RiteTitle, tag: target, hand: game!.hand);
     }
 
-    private void ClearIconTooltip()
-    {
-        var title = tooltipTitle;
-        var tip = iconTooltip;
-        tooltipTag = null;
-        tooltipTitle = null;
-        iconTooltip = null;
-        if (tip is null) return;
+    private void ClearIconTooltip() => tooltip.Clear(this);
 
-        try
-        {
-            if (TryRetireNativeTooltip(title, tip)) return;
-        }
-        catch (Exception ex)
-        {
-            tooltipUnavailable = true;
-            host.Log.LogWarning($"Could not retire the native attribute tooltip: {ex.Message}");
-        }
-
-        if (!FxQolPlugin.TryRelease(() => DestroyIconTooltip(tip), host.Log, "attribute tooltip"))
-            tooltipUnavailable = true;
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool TryRetireNativeTooltip(RitePanelTitleController? title, SlotTipsController tip)
-    {
-        if (tip == null) return true;
-        if (title == null || title.slotTips != tip) return false;
-
-        title.DestroyTips();
-
-        return true;
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void DestroyIconTooltip(SlotTipsController tip)
-    {
-        if (tip != null) UnityEngine.Object.Destroy(tip.gameObject);
-    }
-
-    private void ShowIconTooltip(RitePanelTitleController title, CardTagController tag)
-    {
-        try
-        {
-            var previous = title.slotTips;
-            try
-            {
-                title.OnTagHover(tag, true);
-            }
-            finally
-            {
-                var current = title.slotTips;
-                if (current != previous) iconTooltip = current;
-            }
-
-            if (iconTooltip != null && game != null) RaiseIconTooltip(iconTooltip, game.hand);
-        }
-        catch (Il2CppInterop.Runtime.Il2CppException ex)
-        {
-            tooltipUnavailable = true;
-            host.Log.LogWarning($"The native attribute tooltip is unavailable: {ex.Message}");
-            ClearIconTooltip();
-        }
-    }
-
-    private static void RaiseIconTooltip(SlotTipsController tip, Transform hand)
-    {
-        var handCanvas = hand.GetComponentInParent<Canvas>();
-        var tipParent = tip.transform.parent;
-        if (handCanvas == null || tipParent == null) return;
-
-        var front = tipParent.GetComponentInParent<Canvas>();
-        if (front == null) return;
-
-        Consider(front.rootCanvas);
-        Consider(handCanvas.rootCanvas);
-        Consider(handCanvas);
-        foreach (var canvas in hand.GetComponentsInChildren<Canvas>()) Consider(canvas);
-
-        // Keep the native tooltip's parent and positioning while drawing it above the hand.
-        var tooltipCanvas = tip.GetComponent<Canvas>();
-        if (tooltipCanvas == null) tooltipCanvas = tip.gameObject.AddComponent<Canvas>();
-
-        tooltipCanvas.overrideSorting = true;
-        tooltipCanvas.sortingLayerID = front.sortingLayerID;
-        tooltipCanvas.sortingOrder = front.sortingOrder + 1;
-
-        void Consider(Canvas canvas)
-        {
-            if (!canvas.isActiveAndEnabled || (!canvas.isRootCanvas && !canvas.overrideSorting)) return;
-
-            var layer = SortingLayer.GetLayerValueFromID(canvas.sortingLayerID);
-            var frontLayer = SortingLayer.GetLayerValueFromID(front.sortingLayerID);
-            if (layer > frontLayer || (layer == frontLayer && canvas.sortingOrder > front.sortingOrder)) front = canvas;
-        }
-    }
+    public StatOverlay? FindOverlay(CardController card) => overlays.GetValueOrDefault(card.Pointer);
 
     private void ReadSlots()
     {
@@ -921,7 +803,7 @@ internal sealed class EventSortFeature
     {
         var hand = game!.hand;
         var views = hand.GetComponentsInChildren<CardController>();
-        var compact = CardOverlay.IsCompactHand(hand, views.Length);
+        var compact = StatOverlay.IsCompactHand(hand, views.Length);
 
         cards.Clear();
         usedOverlays.Clear();
@@ -1039,13 +921,13 @@ internal sealed class EventSortFeature
 
     private void RefreshOverlay(CardController controller, ReadOnlySpan<int> values, bool compact)
     {
-        var position = placement.Value;
-        var parent = CardOverlay.FindParent(controller, position);
+        var preset = presets.ForCard(controller) with { Compact = compact };
+        var parent = preset.Parent;
 
         // The overlay goes with the card visual when the game replaces it.
         if (!overlays.TryGetValue(controller.Pointer, out var overlay) || !overlay.IsAlive)
         {
-            overlay = new CardOverlay(parent);
+            overlay = new StatOverlay(parent);
             overlays[controller.Pointer] = overlay;
         }
 
@@ -1054,14 +936,12 @@ internal sealed class EventSortFeature
         for (var i = 0; i < attributes.Count; i++)
         {
             var value = values[i].ToString(CultureInfo.InvariantCulture);
-            overlayStats.Add(new OverlayStat(attributes[i].Icon, attributes[i].ValueFont, value));
+            overlayStats.Add(attributes[i].WithValue(value));
         }
-
-        var name = CardOverlay.FindCardName(controller);
 
         // An overlay that cannot be laid out yet stays hidden until its parent is ready instead of being rebuilt.
         usedOverlays.Add(controller.Pointer);
-        if (!overlay.Refresh(overlayStats, overlayStats.Count, position, scaleValue, compact, parent, name)) waitingParents.Add(parent);
+        if (!overlay.Refresh(overlayStats, overlayStats.Count, preset)) waitingParents.Add(parent);
     }
 
     private void HideUnusedOverlays()
@@ -1078,18 +958,7 @@ internal sealed class EventSortFeature
         foreach (var pointer in inactiveOverlays) overlays.Remove(pointer);
     }
 
-    public void ChangePlacement(OverlayPlacement value)
-    {
-        placement.Value = value;
-        MarkDirty();
-    }
-
-    public void AdjustScale(float direction)
-    {
-        scaleValue = Mathf.Clamp(scaleValue + ScaleStep * direction, MinScale, MaxScale);
-        scale.Value = scaleValue;
-        MarkDirty();
-    }
+    public void Invalidate() => MarkDirty();
 
     private void CloseEvent()
     {

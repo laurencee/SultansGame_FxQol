@@ -435,7 +435,7 @@ internal sealed class EventCharacterLabels
         public MapLabel(int uid, RectTransform anchor, TMP_FontAsset font)
         {
             this.uid = uid;
-            root = EventSort.CardOverlay.CreateRect("Event character labels", anchor);
+            root = StatOverlay.CreateRect("Event character labels", anchor);
             try
             {
                 root.anchorMin = anchor.pivot;
@@ -445,8 +445,8 @@ internal sealed class EventCharacterLabels
                 background.color = new Color(0.08f, 0.05f, 0.03f, 0.88f);
                 background.raycastTarget = false;
 
-                label = EventSort.CardOverlay.CreateText("Character requirements", root, font);
-                EventSort.CardOverlay.Place(label.rectTransform, 0, 0, 1, 1);
+                label = StatOverlay.CreateText("Character requirements", root, font);
+                StatOverlay.Place(label.rectTransform, 0, 0, 1, 1);
                 label.rectTransform.offsetMin = new Vector2(SidePadding, VerticalPadding);
                 label.rectTransform.offsetMax = new Vector2(-SidePadding, -VerticalPadding);
                 label.alignment = TextAlignmentOptions.TopLeft;

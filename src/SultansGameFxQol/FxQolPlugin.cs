@@ -7,6 +7,7 @@ using Il2CppInterop.Runtime;
 using SultansGameFxQol.BookStats;
 using SultansGameFxQol.EventCharacters;
 using SultansGameFxQol.EventSort;
+using SultansGameFxQol.SlotRewards;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -24,6 +25,9 @@ public sealed class FxQolPlugin : BasePlugin
     private EventSortFeature? eventSort;
     private EventCharacterLabels? characters;
     private BookStatsFeature? books;
+    private SlotRewardFeature? slotRewards;
+    private OverlayPresets overlays = null!;
+    private AttributeTooltip tooltip = null!;
     private FxQolFramePump? framePump;
     private EventSortSettings? settings;
     private GameController? game;
@@ -50,10 +54,13 @@ public sealed class FxQolPlugin : BasePlugin
         instance = this;
         settingsKey = Config.Bind("Display", "SettingsKey", Key.F8, "Key that opens the QoL settings panel.");
         framePump = AddComponent<FxQolFramePump>();
+        tooltip = new AttributeTooltip(Log);
+        overlays = new OverlayPresets(Config);
 
         InitializeFeature(LoadEventSort, ReleaseEventSort, "Event Sort");
         InitializeFeature(LoadCharacterLabels, ReleaseCharacterLabels, "event character labels");
         InitializeFeature(LoadBookStats, ReleaseBookStats, "book stats");
+        InitializeFeature(LoadSlotRewards, ReleaseSlotRewards, "slot reward preview");
 
         try
         {
@@ -85,7 +92,7 @@ public sealed class FxQolPlugin : BasePlugin
 
     private void LoadEventSort()
     {
-        eventSort = new EventSortFeature(this);
+        eventSort = new EventSortFeature(this, tooltip, overlays);
         eventSort.Load();
     }
 
@@ -99,12 +106,7 @@ public sealed class FxQolPlugin : BasePlugin
     private void LoadBookStats()
     {
         var booksEnabled = Config.Bind("BookStats", "Enabled", true, "Show attribute gains and reading requirements on book cards.");
-        books = new BookStatsFeature(
-            preference: booksEnabled,
-            log: Log,
-            placement: () => eventSort?.Placement ?? OverlayPlacement.BelowName,
-            scale: () => eventSort?.Scale ?? 1f);
-
+        books = new BookStatsFeature(booksEnabled, Log, overlays);
         books.Load();
     }
 
@@ -112,6 +114,20 @@ public sealed class FxQolPlugin : BasePlugin
     {
         var feature = eventSort;
         eventSort = null;
+        feature?.Unload();
+    }
+
+    private void LoadSlotRewards()
+    {
+        var enabled = Config.Bind("SlotRewards", "Enabled", true, "Show personal gains on event slots.");
+        slotRewards = new SlotRewardFeature(preference: enabled, log: Log, tooltip: tooltip, presets: overlays);
+        slotRewards.Load();
+    }
+
+    private void ReleaseSlotRewards()
+    {
+        var feature = slotRewards;
+        slotRewards = null;
         feature?.Unload();
     }
 
@@ -139,6 +155,7 @@ public sealed class FxQolPlugin : BasePlugin
 
         if (lifecycle is { } patches && TryRelease(patches.UnpatchSelf, Log, "QoL settings hooks")) lifecycle = null;
         if (settings is { } view && TryRelease(view.Destroy, Log, "QoL settings panel")) settings = null;
+        TryRelease(ReleaseSlotRewards, Log, "slot reward preview");
         TryRelease(ReleaseBookStats, Log, "book stats");
         TryRelease(ReleaseCharacterLabels, Log, "event character labels");
         TryRelease(ReleaseEventSort, Log, "Event Sort");
@@ -157,15 +174,19 @@ public sealed class FxQolPlugin : BasePlugin
     {
         if (instance is not { } plugin) return;
 
+        plugin.tooltip.BeginFrame();
         plugin.UpdateSettings();
+        var settingsOpen = plugin.settings is { IsOpen: true };
         if (plugin.eventSort is { } sort)
         {
-            sort.SettingsOpen = plugin.settings is { IsOpen: true };
+            sort.SettingsOpen = settingsOpen;
             sort.Tick();
         }
 
         plugin.characters?.Tick();
         plugin.books?.Tick();
+        plugin.slotRewards?.Tick(plugin.game, plugin.eventSort, plugin.books, settingsOpen);
+        plugin.tooltip.FinishFrame();
     }
 
     internal static bool TryRelease(Action release, ManualLogSource log, string resource)
@@ -196,6 +217,7 @@ public sealed class FxQolPlugin : BasePlugin
         plugin.settings = null;
         if (plugin.characters is { } labels) TryRelease(labels.Reset, plugin.Log, "event character label display state");
         if (plugin.books is { } bookStats) TryRelease(bookStats.Reset, plugin.Log, "book stats display state");
+        if (plugin.slotRewards is { } rewards) TryRelease(rewards.Reset, plugin.Log, "slot reward display state");
     }
 
     private void UpdateSettings()
@@ -295,7 +317,8 @@ public sealed class FxQolPlugin : BasePlugin
                 adjustScale: AdjustScale,
                 setSort: value => eventSort?.SetEnabled(value, game),
                 setCharacters: value => characters?.SetEnabled(value),
-                setBooks: value => books?.SetEnabled(value));
+                setBooks: value => books?.SetEnabled(value),
+                setSlotRewards: value => slotRewards?.SetEnabled(value));
         }
 
         settings.Open();
@@ -304,14 +327,21 @@ public sealed class FxQolPlugin : BasePlugin
 
     private void ChangePlacement(OverlayPlacement value)
     {
-        eventSort?.ChangePlacement(value);
-        books?.Invalidate();
+        overlays.Placement = value;
+        InvalidateOverlays();
     }
 
     private void AdjustScale(float direction)
     {
-        eventSort?.AdjustScale(direction);
+        overlays.AdjustScale(direction);
+        InvalidateOverlays();
+    }
+
+    private void InvalidateOverlays()
+    {
+        eventSort?.Invalidate();
         books?.Invalidate();
+        slotRewards?.Invalidate();
     }
 
     private static EventSortSettings.ControlStyle CopyNativeStyle(EventSortSettings.ControlStyle style)
@@ -367,13 +397,20 @@ public sealed class FxQolPlugin : BasePlugin
 
     private void RefreshSettings()
     {
-        var placement = eventSort?.Placement ?? OverlayPlacement.BelowName;
-        var scale = eventSort?.Scale ?? 1f;
+        var placement = overlays.Placement;
+        var scale = overlays.Scale;
         var sort = new EventSortSettings.FeatureState(eventSort?.Enabled ?? false, eventSort?.Available ?? false);
         var labels = new EventSortSettings.FeatureState(characters?.Enabled ?? false, characters?.Available ?? false);
         var bookStats = new EventSortSettings.FeatureState(books?.Enabled ?? false, books?.Available ?? false);
+        var rewards = new EventSortSettings.FeatureState(slotRewards?.Enabled ?? false, slotRewards?.Available ?? false);
 
-        settings!.Refresh(placement, scale, sort, labels, bookStats);
+        settings!.Refresh(
+            placement: placement,
+            scale: scale,
+            sort: sort,
+            characters: labels,
+            books: bookStats,
+            slotRewards: rewards);
     }
 }
 
