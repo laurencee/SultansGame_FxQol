@@ -50,8 +50,15 @@ Press **F8** in game (once loaded into a save or new game) to toggle any feature
 
 ## Build and install
 
-**Requirements:** Windows x64 Steam version of Sultan's Game, [BepInEx `6.0.0-be.793` (Unity IL2CPP)](https://builds.bepinex.dev/projects/bepinex_be), [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows), and a [.NET SDK](https://dotnet.microsoft.com/download) targeting `net6.0`.
+**Requirements:**
+* Windows x64 Steam version of Sultan's Game
+* [BepInEx `6.0.0-be.793` (Unity IL2CPP)](https://builds.bepinex.dev/projects/bepinex_be/793/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.793%2Bdbc82f0.zip)
+* [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows)
+* [.NET 6 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/sdk-6.0.428-windows-x64-installer)
 
+BepInEx bleeding-edge build required because Sultan's Game uses Unity IL2CPP, which stable BepInEx 5 does not support ([all builds](https://builds.bepinex.dev/projects/bepinex_be))
+
+**Install instructions**
 1. **Install BepInEx:** Extract BepInEx into the game folder, launch the game once to generate `BepInEx/interop`, then close it ([installation guide](https://docs.bepinex.dev/master/articles/user_guide/installation/unity_il2cpp.html)).
 2. **Build and install the plugin:** With the game closed, run [build.ps1](build.ps1) in PowerShell 7 from the repository root:
    ```powershell
