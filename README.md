@@ -39,6 +39,11 @@ Press **F8** in game (once loaded into a save or new game) to toggle any feature
 
 ## Slot Reward Preview
 
+<details>
+<summary>Slot Reward preview</summary>
+<img width="1542" height="695" alt="image" src="https://github.com/user-attachments/assets/03bb6e48-d683-4254-8b19-0900ebd8e854" />
+</details>
+
 - Previews the personal stat and equipment-slot gains a character can earn from activities like training, reading, and meals—including bonuses from equipment the event equips on them (e.g. Rod of Life) and meals opened through **Methinks**.
 - Appears on empty slots and updates live as you place or remove cards.
 - Hover any icon for its tooltip; an icon with no number means the amount depends on your setup.
